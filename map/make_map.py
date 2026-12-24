@@ -43,7 +43,7 @@ SIZE = (1880, 1881)             # 지도 좌표계
 PROV = {
     "sarye": ("사례", "司隸", (238, 150, 140), 840, 700, False),
     "yeju": ("예주", "豫州", (246, 222, 120), 1200, 752, False),
-    "yeonju": ("연주", "兗州", (150, 195, 236), 1296, 520, False),
+    "yeonju": ("연주", "兗州", (150, 195, 236), 1296, 514, False),
     "seoju": ("서주", "徐州", (247, 176, 128), 1512, 722, False),
     "cheongju": ("청주", "靑州", (150, 214, 170), 1590, 425, False),
     "giju": ("기주", "冀州", (240, 196, 120), 1262, 352, False),
@@ -264,14 +264,14 @@ def map_svg(src):
         s.append(f'<ellipse cx="{cx}" cy="{cy}" rx="{rx}" ry="{ry}" transform="rotate({rot} {cx} {cy})" fill="url(#hatch)" '
                  f'stroke="#131210" stroke-width="{1.5 * u:.1f}" stroke-dasharray="{5 * u:.1f} {3.5 * u:.1f}"/>')
     for name, hanja, _, x, y, big in PROV.values():
-        s.append(text("pv", x, y, name, (19.5 if big else 15) * u))
+        s.append(text("pv", x, y, name, (17 if big else 13) * u))
         if big:
-            s.append(text("ph", x, y + 13 * u, hanja, 11.5 * u, halo=0.3))
-    s += [text("tr", x, y, n, 12 * u) for n, x, y in TRIBES + RIVERS]
-    s += [text("un", tx, ty, n, 11.5 * u) for *_, n, tx, ty in UNREST if n]
-    s += [mark(k, x, y, n, side, 12.5 * u, 12.5 * u) for k, x, y, n, side in MARKS]
+            s.append(text("ph", x, y + 11.5 * u, hanja, 10 * u, halo=0.3))
+    s += [text("tr", x, y, n, 10.5 * u) for n, x, y in TRIBES + RIVERS]
+    s += [text("un", tx, ty, n, 10 * u) for *_, n, tx, ty in UNREST if n]
+    s += [mark(k, x, y, n, side, 10.5 * u, 10.5 * u) for k, x, y, n, side in MARKS]
     cx, cy = CAPITAL
-    s.append(badge("京", cx, cy, 17 * u) + text("nm", cx - 18, cy + 22.5 * u, "낙양", 15 * u))
+    s.append(badge("京", cx, cy, 14.5 * u) + text("nm", cx - 10, cy + 19 * u, "낙양", 13 * u))
     return "".join(s) + "</svg>"
 
 
