@@ -3,17 +3,19 @@
 """수묵화풍 캐릭터 카드 생성기.
 
 흰 종이 위에 먹으로 그린 듯한 배너 카드를 만든다. 붓자국, 테두리, 낙관,
-먹 번짐은 모두 코드로 그리며 인물 그림만 외부 파일을 쓴다.
+달과 먼 산은 모두 코드로 그리며 인물 그림만 외부 파일을 쓴다.
 
 사용법
-    python3 cards/make_card.py 유협        # 한 명
-    python3 cards/make_card.py             # CARDS 에 등록된 전원
+    python3 cards/make_card.py 유협 하진    # 고른 인물만
+    python3 cards/make_card.py              # 그림이 있는 인물 전부
+
+인물 그림은 흰 배경으로 뽑아 cards/src/<이름>.webp (또는 png, jpg) 로 둔다.
 
 결과물
     cards/out/<이름>.png      1536x512
     cards/out/<이름>@2x.png   3072x1024
 
-필요 패키지: pillow, numpy, scipy
+필요 패키지: pillow, numpy, scipy (fonttools 가 있으면 글꼴에 없는 한자를 자동으로 가려낸다)
 글꼴은 cards/fonts 에 없으면 구글 폰트 저장소에서 내려받는다.
 """
 import os
@@ -32,10 +34,12 @@ OUT_DIR = os.path.join(HERE, "out")
 
 FONT_URL = "https://raw.githubusercontent.com/google/fonts/main/ofl/"
 FONTS = {
-    "hanja": ("YujiBoku-Regular.ttf", "yujiboku/"),          # 붓으로 쓴 해서체
+    "hanja": ("YujiBoku-Regular.ttf", "yujiboku/"),             # 붓으로 쓴 해서체
     "small": ("YujiSyuku-Regular.ttf", "yujisyuku/"),
-    "hangul": ("EastSeaDokdo-Regular.ttf", "eastseadokdo/"),  # 마른 붓 한글
+    "fallback": ("LXGWWenKaiTC-Bold.ttf", "lxgwwenkaitc/"),     # 위 글꼴에 없는 한자용 해서체
+    "hangul": ("EastSeaDokdo-Regular.ttf", "eastseadokdo/"),    # 마른 붓 한글
 }
+MISSING_IN_HANJA_FONT = set("傕瓚詡")   # fonttools 가 없을 때 쓰는 목록
 
 S = 2                      # 내부 작업 배율
 W, H = 1536 * S, 512 * S   # 작업 캔버스
@@ -45,27 +49,104 @@ INK = np.array([0.07, 0.07, 0.08], np.float32)
 RED = np.array([0.74, 0.15, 0.11], np.float32)
 WHITE = np.array([1.0, 1.0, 1.0], np.float32)
 
-# 인물별 설정.
-#   hanja  오른쪽 위 큰 한자 이름        title  이름 띠의 작은 직함
-#   seal   낙관 글자(2자 또는 4자)        group  왼쪽 위 세로 소속 표기
-#   src    cards/src 안의 그림 파일
-#   scale  그림 배율(1536x512 기준)       cx     인물 중심의 가로 위치(1536 기준)
-#   top    그림에서 테두리 윗선에 맞출 세로 위치(원본 픽셀)
+# 이름: (큰 한자 이름, 이름 띠의 직함, 낙관 글자 2자 또는 4자, 왼쪽 위 소속)
 CARDS = {
-    "유협": dict(hanja="劉協", title="진류왕", seal="陳留王印", group="皇室",
-               src="유협.webp", scale=0.68, cx=850, top=28),
+    # 황실·외척
+    "유변": ("劉辯", "황제", "皇帝之璽", "皇室"),
+    "유협": ("劉協", "진류왕", "陳留王印", "皇室"),
+    "하진": ("何進", "대장군", "大將軍印", "外戚"),
+    "하묘": ("何苗", "거기장군", "車騎將軍", "外戚"),
+    "무양군": ("舞陽君", "태후의 모친", "舞陽君印", "外戚"),
+    "하씨": ("何氏", "장양의 며느리", "何氏", "外戚"),
+    # 환관
+    "장양": ("張讓", "중상시", "張讓之印", "宦官"),
+    "조충": ("趙忠", "중상시", "趙忠之印", "宦官"),
+    "곽승": ("郭勝", "중상시", "郭勝之印", "宦官"),
+    "단규": ("段珪", "중상시", "段珪之印", "宦官"),
+    "필람": ("畢嵐", "중상시", "畢嵐之印", "宦官"),
+    "하운": ("夏惲", "중상시", "夏惲之印", "宦官"),
+    "손장": ("孫璋", "중상시", "孫璋之印", "宦官"),
+    # 조정·군부
+    "조조": ("曹操", "전군교위", "典軍校尉", "朝廷"),
+    "원소": ("袁紹", "중군교위", "中軍校尉", "朝廷"),
+    "원술": ("袁術", "호분중랑장", "袁術之印", "朝廷"),
+    "원외": ("袁隗", "태부", "太傅之印", "朝廷"),
+    "노식": ("盧植", "상서", "尚書之印", "朝廷"),
+    "왕윤": ("王允", "종사중랑", "王允之印", "朝廷"),
+    "진림": ("陳琳", "대장군 주부", "陳琳之印", "朝廷"),
+    "순유": ("荀攸", "황문시랑", "黃門侍郎", "朝廷"),
+    "순우경": ("淳于瓊", "우교위", "右校尉印", "朝廷"),
+    # 낙양 외부군
+    "동탁": ("董卓", "병주목", "并州牧印", "邊軍"),
+    "정원": ("丁原", "기도위", "騎都尉印", "邊軍"),
+    "여포": ("呂布", "정원의 주부", "呂布之印", "邊軍"),
+    "이각": ("李傕", "서량 장수", "李傕之印", "邊軍"),
+    "곽사": ("郭汜", "서량 장수", "郭汜之印", "邊軍"),
+    "화웅": ("華雄", "서량 장수", "華雄之印", "邊軍"),
+    # 지방 군웅·무장
+    "유비": ("劉備", "한실 종친", "劉備之印", "群雄"),
+    "관우": ("關羽", "유비 휘하", "關羽之印", "群雄"),
+    "장비": ("張飛", "유비 휘하", "張飛之印", "群雄"),
+    "손견": ("孫堅", "장사태수", "長沙太守", "群雄"),
+    "공손찬": ("公孫瓚", "항로교위", "降虜校尉", "群雄"),
+    "유우": ("劉虞", "유주목", "幽州牧印", "群雄"),
+    "유표": ("劉表", "종친 명사", "劉表之印", "群雄"),
+    "유언": ("劉焉", "익주목", "益州牧印", "群雄"),
+    "마등": ("馬騰", "서량 군벌", "馬騰之印", "群雄"),
+    "한수": ("韓遂", "양주 군벌", "韓遂之印", "群雄"),
+    # 재야·차세대
+    "가후": ("賈詡", "무위 사람", "賈詡之印", "在野"),
+    "순욱": ("荀彧", "영천 순씨", "荀彧之印", "在野"),
+    "곽가": ("郭嘉", "영천 선비", "郭嘉之印", "在野"),
+    "주유": ("周瑜", "여강 주씨", "周瑜之印", "在野"),
+    "손책": ("孫策", "손견의 장남", "孫策之印", "在野"),
+    "사마의": ("司馬懿", "하내 사마씨", "司馬懿印", "在野"),
+    "제갈량": ("諸葛亮", "낭야 제갈씨", "諸葛亮印", "在野"),
+    "손권": ("孫權", "손견의 차남", "孫權之印", "在野"),
+    "육의": ("陸議", "오군 육씨", "陸議之印", "在野"),
+}
+
+# 그림 배치를 손으로 고칠 인물만 적는다. 없으면 그림에서 머리 위치를 찾아 자동으로 놓는다.
+#   scale   그림 배율(1536x512 기준)        cx  머리 중심을 둘 가로 위치(1536 기준, 기본 850)
+#   top     테두리 윗선에 맞출 그림의 세로 위치(원본 픽셀)
+#   head_x  그림에서 머리 중심의 가로 위치(원본 픽셀)
+PLACE = {
+    "유협": dict(scale=0.68, top=28, head_x=416),
 }
 
 
 # ───────────────────────── 기본 도구 ─────────────────────────
 
-def font(kind, size):
+def font_path(kind):
     name, sub = FONTS[kind]
     path = os.path.join(FONT_DIR, name)
     if not os.path.exists(path):
         os.makedirs(FONT_DIR, exist_ok=True)
         subprocess.run(["curl", "-sSL", "--fail", "-o", path, FONT_URL + sub + name], check=True)
-    return ImageFont.truetype(path, int(size))
+    return path
+
+
+def font(kind, size):
+    return ImageFont.truetype(font_path(kind), int(size))
+
+
+def hanja_font(text, size):
+    """큰 한자 이름에 쓸 글꼴. 붓글씨 글꼴에 없는 글자가 있으면 이름 전체를 대체 글꼴로 쓴다."""
+    try:
+        from fontTools.ttLib import TTFont
+        cmap = TTFont(font_path("hanja"), lazy=True).getBestCmap()
+        missing = any(ord(c) not in cmap for c in text)
+    except ImportError:
+        missing = any(c in MISSING_IN_HANJA_FONT for c in text)
+    return font("fallback", size * 0.93) if missing else font("hanja", size)
+
+
+def find_src(name):
+    for ext in ("webp", "png", "jpg", "jpeg"):
+        path = os.path.join(SRC_DIR, f"{name}.{ext}")
+        if os.path.exists(path):
+            return path
+    return None
 
 
 def sstep(e0, e1, x):
@@ -123,6 +204,13 @@ def roughen(alpha, rng, amp=2.0, cell=22):
     dy = (noise2d(rng, w, h, cell) - 0.5) * 2 * amp
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
     return ndi.map_coordinates(alpha, [yy + dy, xx + dx], order=1, mode="constant")
+
+
+def inside():
+    """테두리 안쪽만 1 인 마스크."""
+    m = np.zeros((H, W), np.float32)
+    m[M:H - M, M:W - M] = 1
+    return m
 
 
 # ───────────────────────── 붓자국 ─────────────────────────
@@ -212,13 +300,6 @@ def mountains(seed, base_y, height, strength, x_fade):
     return body * tex * strength * env[None, :]
 
 
-def inside():
-    """테두리 안쪽만 1 인 마스크."""
-    m = np.zeros((H, W), np.float32)
-    m[M:H - M, M:W - M] = 1
-    return m
-
-
 # ───────────────────────── 글자와 낙관 ─────────────────────────
 
 def text_alpha(text, f, x, y, align="left", valign="center", stroke=0):
@@ -241,12 +322,11 @@ def seal(text, size, seed):
     d = ImageDraw.Draw(im)
     d.rounded_rectangle([pad, pad, pad + size, pad + size], radius=size * 0.08, fill=255)
     if len(text) == 4:
-        f = font("small", size * 0.41)
-        cells = [(0.73, 0.27), (0.73, 0.73), (0.27, 0.27), (0.27, 0.73)]
+        scale, cells = 0.41, [(0.73, 0.27), (0.73, 0.73), (0.27, 0.27), (0.27, 0.73)]
     else:
-        f = font("small", size * 0.44)
-        cells = [(0.5, 0.27), (0.5, 0.73)]
+        scale, cells = 0.44, [(0.5, 0.27), (0.5, 0.73)]
     for ch, (fx, fy) in zip(text, cells):
+        f = font("fallback" if ch in MISSING_IN_HANJA_FONT else "small", size * scale)
         l, t, r, b = d.textbbox((0, 0), ch, font=f, anchor="ls")
         d.text((pad + size * fx - (l + r) / 2, pad + size * fy - (t + b) / 2), ch, font=f, fill=0, anchor="ls")
     a = np.asarray(im, np.float32) / 255
@@ -260,27 +340,44 @@ def seal(text, size, seed):
 # ───────────────────────── 인물 그림 ─────────────────────────
 
 def load_portrait(path):
-    """흰 배경의 인물 그림에서 인물 영역을 가려낸다.
+    """밝은 단색 배경의 인물 그림에서 인물 영역을 가려낸다.
 
-    돌려주는 값: 원본, 인물 알파, 인물 바깥을 가장자리 번짐만 남기고 흰색으로 민 그림.
+    돌려주는 값: 그림, 인물 알파, 인물 바깥을 가장자리 번짐만 남기고 흰색으로 민 그림.
     """
     img = np.asarray(Image.open(path).convert("RGB"), np.float32) / 255
-    white = img.min(axis=2) > 0.93
-    core = ndi.binary_erosion(white, iterations=3, border_value=1)   # 선이 끊긴 틈으로 새지 않게
+    h, w = img.shape[:2]
+    strips = [img[:6].reshape(-1, 3), img[:, :6].reshape(-1, 3), img[:, -6:].reshape(-1, 3)]
+    bgc = np.median(np.concatenate(strips), axis=0)                  # 위·좌·우 가장자리의 배경색
+    blank = np.abs(img - bgc).max(axis=2) < 0.07
+    if bgc.min() > 0.8:
+        img = np.clip(img / bgc, 0, 1)                               # 배경을 순백으로 맞춘다
+    core = ndi.binary_erosion(blank, iterations=3, border_value=1)   # 선이 끊긴 틈으로 새지 않게
     lab, _ = ndi.label(core)
     ids = np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))
     bg = np.isin(lab, ids[ids > 0])
-    bg = ndi.binary_dilation(bg, iterations=6, mask=white)
+    bg = ndi.binary_dilation(bg, iterations=6, mask=blank)
     fig = 1 - ndi.gaussian_filter(bg.astype(np.float32), 1.0)
     keep = sstep(18, 5, ndi.distance_transform_edt(bg))[..., None]
-    soft = 1 - (1 - img) * keep
-    return img, fig, soft
+    soft = 1 - (1 - img) * keep if bgc.min() > 0.8 else np.ones_like(img)
+
+    # 인물이 그림 좌우 끝에서 잘렸다면 그 자리를 부드럽게 흐린다
+    edge = np.minimum(np.arange(w), np.arange(w)[::-1]) / (0.045 * w)
+    feather = sstep(0, 1, edge.astype(np.float32))[None, :]
+    return img, fig * feather, 1 - (1 - soft) * feather[..., None]
 
 
-def place_portrait(canvas, cfg):
-    img, fig, soft = load_portrait(os.path.join(SRC_DIR, cfg["src"]))
-    sc = cfg["scale"] * S
-    size = (round(img.shape[1] * sc), round(img.shape[0] * sc))
+def place_portrait(canvas, name):
+    img, fig, soft = load_portrait(find_src(name))
+    h0, w0 = fig.shape
+    cfg = PLACE.get(name, {})
+
+    rows = np.where((fig > 0.5).sum(axis=1) > 3)[0]
+    top_row = int(rows[0]) if len(rows) else 0
+    cols = np.where((fig[top_row:top_row + int(0.22 * h0)] > 0.5).any(axis=0))[0]
+    head_x = cfg.get("head_x", (cols[0] + cols[-1]) / 2 if len(cols) else w0 / 2)
+    top = cfg.get("top", top_row - 34 * h0 / 1216)
+    sc = cfg.get("scale", 0.68 * 1216 / h0) * S
+    size = (round(w0 * sc), round(h0 * sc))
 
     def rs(a):
         if a.ndim == 3:
@@ -288,8 +385,8 @@ def place_portrait(canvas, cfg):
         return np.clip(np.asarray(Image.fromarray(a.astype(np.float32)).resize(size, Image.LANCZOS), np.float32), 0, 1)
 
     img, fig, soft = rs(img), rs(fig), rs(soft)
-    x0 = round(cfg["cx"] * S - size[0] / 2)
-    y0 = round(M - cfg["top"] * sc)
+    x0 = round(cfg.get("cx", 850) * S - head_x * sc)
+    y0 = round(M - top * sc)
     xa, xb = max(x0, M), min(x0 + size[0], W - M)                    # 테두리 안쪽만 보인다
     ya, yb = max(y0, M), min(y0 + size[1], H - M)
     sx, sy = slice(xa - x0, xb - x0), slice(ya - y0, yb - y0)
@@ -301,20 +398,20 @@ def place_portrait(canvas, cfg):
 # ───────────────────────── 카드 조립 ─────────────────────────
 
 def make_card(name):
-    cfg = CARDS[name]
+    hanja, title, seal_text, group = CARDS[name]
     seed = zlib.crc32(name.encode("utf-8"))
     rng = np.random.default_rng(seed)
     canvas = np.ones((H, W, 3), np.float32)
 
     # 1. 인물 뒤의 옅은 달과 먼 산
-    head_x = cfg["cx"] * S
+    head_x = PLACE.get(name, {}).get("cx", 850) * S
     wash = moon(head_x + 135 * S, 178 * S, 150 * S, seed + 1)
     wash = wash + mountains(seed + 2, 330, 170, 0.11, (760, 1120))
     wash = wash + mountains(seed + 3, 372, 120, 0.17, (560, 980))
     canvas *= 1 - (np.clip(wash, 0, 0.6) * inside())[..., None] * (1 - INK * 2.2)
 
     # 2. 인물
-    place_portrait(canvas, cfg)
+    place_portrait(canvas, name)
 
     # 3. 붓으로 그은 테두리
     th = 3.4 * S
@@ -333,33 +430,34 @@ def make_card(name):
         else:
             paint(canvas, a, INK, (x, y - a.shape[0] / 2))
 
-    # 4. 이름 띠
-    band_h, band_w = 86 * S, 560 * S
-    band_y = 400 * S
-    band = brush_stroke(band_w, band_h, seed + 20, dry_start=0.56)
-    paint(canvas, band, INK, (M - 2 * S, band_y - band_h / 2))
+    # 4. 이름 띠. 글자가 먹이 꽉 찬 자리에 놓이도록 글자 길이에 맞춰 띠를 늘인다
+    band_h, band_y, band_x = 86 * S, 400 * S, M - 2 * S
     name_a, box = text_alpha(name, font("hangul", 80 * S), 118 * S, band_y + 1 * S)
-    title_a, _ = text_alpha(cfg["title"], font("hangul", 46 * S), box[2] + 26 * S, band_y + 6 * S)
+    title_a, tbox = text_alpha(title, font("hangul", 46 * S), box[2] + 26 * S, band_y + 6 * S)
+    solid = tbox[2] + 22 * S - band_x
+    band_w = int(max(560 * S, solid + 250 * S))
+    band = brush_stroke(band_w, band_h, seed + 20, dry_start=max(0.56, solid / band_w))
+    paint(canvas, band, INK, (band_x, band_y - band_h / 2))
     paint(canvas, roughen(np.maximum(name_a, title_a), rng, amp=1.0 * S, cell=18 * S), WHITE)
 
     # 5. 큰 한자 이름과 낙관
     hx = W - M - 46 * S
-    hanja_a, hbox = text_alpha(cfg["hanja"], font("hanja", 138 * S), hx, M + 36 * S,
+    hsize = (138 if len(hanja) <= 2 else 116) * S
+    hanja_a, hbox = text_alpha(hanja, hanja_font(hanja, hsize), hx, M + 36 * S,
                                align="right", valign="top", stroke=int(0.5 * S))
-    hanja_a = roughen(hanja_a, rng, amp=0.7 * S, cell=14 * S)
-    paint(canvas, hanja_a, INK)
+    paint(canvas, roughen(hanja_a, rng, amp=0.7 * S, cell=14 * S), INK)
     seal_size = 66 * S
-    paint(canvas, seal(cfg["seal"], seal_size, seed + 30), RED,
+    paint(canvas, seal(seal_text, seal_size, seed + 30), RED,
           (hx - seal_size - 14 + 2 * S, hbox[3] + 20 * S))
 
     # 6. 튄 먹 점
-    paint(canvas, splatter(rng, 26, M + band_w * 0.97, band_y, 34 * S, 20 * S, 0.8 * S, 4.5 * S), INK)
+    paint(canvas, splatter(rng, 26, band_x + 2 * S + band_w * 0.97, band_y, 34 * S, 20 * S, 0.8 * S, 4.5 * S), INK)
     paint(canvas, splatter(rng, 9, hbox[0] - 16 * S, hbox[3] - 10 * S, 14 * S, 22 * S, 0.7 * S, 2.6 * S), INK)
 
     # 7. 왼쪽 위 세로 소속 표기
     f = font("small", 25 * S)
     gy = M + 34 * S
-    for ch in cfg["group"]:
+    for ch in group:
         a, b = text_alpha(ch, f, M + 40 * S, gy, align="center", valign="top")
         paint(canvas, a * 0.86, INK)
         gy = b[3] + 7 * S
@@ -374,7 +472,15 @@ def make_card(name):
 
 
 if __name__ == "__main__":
-    for who in (sys.argv[1:] or list(CARDS)):
+    asked = sys.argv[1:]
+    for who in asked:
         if who not in CARDS:
-            sys.exit(f"등록되지 않은 인물: {who}  (등록된 인물: {', '.join(CARDS)})")
+            sys.exit(f"등록되지 않은 인물: {who}")
+        if not find_src(who):
+            sys.exit(f"그림이 없습니다: cards/src/{who}.webp")
+    todo = asked or [n for n in CARDS if find_src(n)]
+    for who in todo:
         print(make_card(who))
+    if not asked:
+        waiting = [n for n in CARDS if not find_src(n)]
+        print(f"완성 {len(todo)}명, 그림 대기 {len(waiting)}명: {' '.join(waiting)}")
