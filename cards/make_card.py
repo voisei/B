@@ -31,6 +31,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FONT_DIR = os.path.join(HERE, "fonts")
 SRC_DIR = os.path.join(HERE, "src")
 OUT_DIR = os.path.join(HERE, "out")
+BG_PATH = os.path.join(HERE, "bg.webp")   # 수묵 배경 그림. 없으면 달과 산을 코드로 그린다
 
 FONT_URL = "https://raw.githubusercontent.com/google/fonts/main/ofl/"
 FONTS = {
@@ -208,6 +209,17 @@ def roughen(alpha, rng, amp=2.0, cell=22):
     return ndi.map_coordinates(alpha, [yy + dy, xx + dx], order=1, mode="constant")
 
 
+def background():
+    """수묵 배경 그림을 캔버스에 꽉 차게 맞춰 불러온다. 종이색은 순백으로 맞춘다."""
+    im = Image.open(BG_PATH).convert("RGB")
+    k = max(W / im.width, H / im.height)
+    im = im.resize((round(im.width * k), round(im.height * k)), Image.LANCZOS)
+    x, y = (im.width - W) // 2, (im.height - H) // 2
+    a = np.asarray(im.crop((x, y, x + W, y + H)), np.float32) / 255
+    paper = np.quantile(a.reshape(-1, 3)[::97], 0.80, axis=0)
+    return np.clip(a / paper, 0, 1)
+
+
 def inside():
     """테두리 안쪽만 1 인 마스크."""
     m = np.zeros((H, W), np.float32)
@@ -353,6 +365,18 @@ def vtext_alpha(text, f, cx, y, cell):
     return np.asarray(im, np.float32) / 255, y
 
 
+def label_mist(canvas, name, title, seed):
+    """이름표가 놓일 왼쪽 아래 배경을 안개처럼 옅게 지운다. 글씨가 산 그림에 묻히지 않게 하려는 것."""
+    y = 392 * S
+    _, box = text_alpha(name, font("hangul", 92 * S), 66 * S, y)
+    _, tbox = text_alpha(title, font("hangul", 46 * S), box[2] + 22 * S, y + 12 * S)
+    rng = np.random.default_rng(seed + 50)
+    yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+    drift = (noise2d(rng, W, H, 120 * S, 60 * S, octaves=3) - 0.5) * 90 * S
+    m = sstep(box[1] - 70 * S, box[1] + 6 * S, yy + drift * 0.5) * sstep(tbox[2] + 200 * S, tbox[2] + 20 * S, xx + drift)
+    canvas[:] = 1 - (1 - canvas) * (1 - 0.80 * m[..., None])
+
+
 def label_underline(canvas, name, title, group, seed, rng):
     """띠 없이 먹으로 쓴 이름과 직함, 그 아래 붉은 붓 밑줄. 밑줄 끝 위치를 돌려준다."""
     y = 392 * S
@@ -467,12 +491,19 @@ def make_card(name, label=None):
     rng = np.random.default_rng(seed)
     canvas = np.ones((H, W, 3), np.float32)
 
-    # 1. 인물 뒤의 옅은 달과 먼 산
-    head_x = PLACE.get(name, {}).get("cx", 850) * S
-    wash = moon(head_x + 135 * S, 178 * S, 150 * S, seed + 1)
-    wash = wash + mountains(seed + 2, 330, 170, 0.11, (760, 1120))
-    wash = wash + mountains(seed + 3, 372, 120, 0.17, (560, 980))
-    canvas *= 1 - (np.clip(wash, 0, 0.6) * inside())[..., None] * (1 - INK * 2.2)
+    # 1. 배경: 수묵 그림이 있으면 그것을, 없으면 코드로 그린 달과 먼 산을 테두리 안쪽에 깐다
+    frame = inside()[..., None]
+    if os.path.exists(BG_PATH):
+        canvas = canvas * (1 - frame) + background() * frame
+    else:
+        head_x = PLACE.get(name, {}).get("cx", 850) * S
+        wash = moon(head_x + 135 * S, 178 * S, 150 * S, seed + 1)
+        wash = wash + mountains(seed + 2, 330, 170, 0.11, (760, 1120))
+        wash = wash + mountains(seed + 3, 372, 120, 0.17, (560, 980))
+        canvas *= 1 - np.clip(wash, 0, 0.6)[..., None] * frame * (1 - INK * 2.2)
+
+    if label != "slip":
+        label_mist(canvas, name, title, seed)
 
     # 2. 인물
     place_portrait(canvas, name)
