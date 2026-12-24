@@ -8,9 +8,11 @@ cards/bg/<이름>.webp 를 두면 그 인물만 전용 배경을 쓴다.
 
 사용법
     python3 cards/make_card.py 유협 하진    # 고른 인물만
-    python3 cards/make_card.py              # 그림이 있는 인물 전부
+    python3 cards/make_card.py "장락궁 내전"  # 장소 그림에 붓글씨 제목 얹기
+    python3 cards/make_card.py              # 그림이 있는 인물과 장소 전부
 
 인물 그림은 흰 배경으로 뽑아 cards/src/<이름>.webp (또는 png, jpg) 로 둔다.
+장소 그림은 cards/scene/<이름>.webp 로 두고 SCENES 에 한자와 낙관을 적는다.
 
 결과물
     cards/out/<이름>.png      1536x512
@@ -35,6 +37,7 @@ SRC_DIR = os.path.join(HERE, "src")
 OUT_DIR = os.path.join(HERE, "out")
 BG_PATH = os.path.join(HERE, "bg.webp")   # 수묵 배경 그림. 없으면 달과 산을 코드로 그린다
 BG_DIR = os.path.join(HERE, "bg")         # 인물 전용 배경: cards/bg/<이름>.webp 가 있으면 그것을 쓴다
+SCENE_DIR = os.path.join(HERE, "scene")   # 장소 그림: cards/scene/<이름>.webp
 
 FONT_URL = "https://raw.githubusercontent.com/google/fonts/main/ofl/"
 FONTS = {
@@ -51,6 +54,13 @@ COMPOSE = {
     "傕": (("催", 0.20, 0.42), ("確", 0.30, 0.52), 0.03),   # 亻 + 隺  (이각 李傕)
     "蟬": (("蝉", 0.28, 0.48), ("彈", 0.25, 0.47), -0.06),  # 虫 + 單  (초선 貂蟬. 글꼴의 蟬 은 약자 蝉 꼴이다)
 }
+
+# 틀 안에 다른 글자를 넣어 만드는 글자.
+# 없는 글자: (틀을 가져올 글자, 안에 넣을 글자, 크기를 맞출 글자, 틀 높이, 속 글자 너비, 속 글자 높이)
+INSET = {
+    "內": ("同", "入", "内", 0.76, 0.66, 0.76),            # 冂 + 入  (글꼴에는 약자 内 만 있다)
+}
+MADE = set(COMPOSE) | set(INSET)
 
 S = 2                      # 내부 작업 배율
 W, H = 1536 * S, 512 * S   # 작업 캔버스
@@ -125,6 +135,11 @@ CARDS = {
 #   scale   그림 배율(1536x512 기준)        cx  머리 중심을 둘 가로 위치(1536 기준, 기본 850)
 #   top     테두리 윗선에 맞출 그림의 세로 위치(원본 픽셀)
 #   head_x  그림에서 머리 중심의 가로 위치(원본 픽셀)
+# 장소: (한자, 낙관). 그림은 cards/scene/<이름>.webp
+SCENES = {
+    "장락궁 내전": ("長樂宮 內殿", "長樂未央"),
+}
+
 PLACE = {
     "유협": dict(scale=0.68, top=28, head_x=416),
     "손권": dict(scale=0.58, head_x=360),     # 얼굴이 크게 잡힌 그림이라 줄여서 어깨까지 보이게
@@ -393,7 +408,29 @@ def split_glyph(a, lo, hi):
 @functools.lru_cache(maxsize=None)
 def glyph(kind, ch, px):
     """글자 하나를 한 변 2*px 인 알파로 그린다. 기준선 왼쪽 끝이 (px/2, 1.4*px) 에 온다.
-    글꼴에 없는 글자는 COMPOSE 에 적힌 대로 부수를 조합한다."""
+    글꼴에 없는 글자는 COMPOSE 나 INSET 에 적힌 대로 조합한다."""
+    if ch in INSET:
+        fsrc, isrc, ref, fh, iw, ih = INSET[ch]
+        ys, xs = np.where(glyph(kind, ref, px) > 0.3)
+        x0, x1, y0, y1 = xs.min(), xs.max() + 1, ys.min(), ys.max() + 1
+
+        def fit(a, w, h):
+            ys, xs = np.where(a > 0.3)
+            a = Image.fromarray((a[ys.min():ys.max() + 1, xs.min():xs.max() + 1] * 255).astype(np.uint8))
+            return np.asarray(a.resize((int(w), int(h)), Image.LANCZOS), np.float32) / 255
+
+        whole = glyph(kind, fsrc, px)                     # 가장 큰 덩어리가 바깥 틀이다
+        lab, n = ndi.label(whole > 0.3)
+        big = 1 + int(np.argmax(ndi.sum(np.ones_like(lab), lab, np.arange(1, n + 1))))
+        box = fit(whole * ndi.binary_dilation(lab == big, iterations=3), x1 - x0, fh * (y1 - y0))
+        core = fit(glyph(kind, isrc, px), iw * (x1 - x0), ih * (y1 - y0))
+        core = ndi.maximum_filter(core, size=2 * round(px / 150) + 1)   # 줄여서 가늘어진 획을 되살린다
+        out = np.zeros((2 * px, 2 * px), np.float32)
+        out[y1 - box.shape[0]:y1, x0:x0 + box.shape[1]] = box
+        cx = int((x0 + x1) / 2 - core.shape[1] / 2)
+        part = out[y0:y0 + core.shape[0], cx:cx + core.shape[1]]
+        part[:] = np.maximum(part, core)
+        return out
     if ch in COMPOSE:
         (lsrc, l0, l1), (rsrc, r0, r1), gap = COMPOSE[ch]
         left = split_glyph(glyph(kind, lsrc, px), l0, l1)[0]
@@ -410,13 +447,14 @@ def glyph(kind, ch, px):
 def hanja_alpha(text, kind, px, x, y, align="left", valign="center", stroke=0):
     """text_alpha 와 같되, 글꼴에 없는 한자가 섞여 있으면 조합한 글자로 그린다."""
     px = int(px)
-    if not any(ch in COMPOSE for ch in text):
+    if not any(ch in MADE for ch in text):
         return text_alpha(text, font(kind, px), x, y, align, valign, stroke)
     adv = font(kind, px).getlength("訓")
-    strip = np.zeros((2 * px, int(adv * (len(text) - 1)) + 2 * px), np.float32)
-    for i, ch in enumerate(text):
-        x0 = int(round(adv * i))
-        strip[:, x0:x0 + 2 * px] = np.maximum(strip[:, x0:x0 + 2 * px], glyph(kind, ch, px))
+    at = np.cumsum([0] + [adv * (0.45 if ch == " " else 1) for ch in text[:-1]])   # 띄어쓰기는 반 칸
+    strip = np.zeros((2 * px, int(np.ceil(at[-1])) + 2 * px), np.float32)
+    for x0, ch in zip(np.round(at).astype(int), text):
+        if ch != " ":
+            strip[:, x0:x0 + 2 * px] = np.maximum(strip[:, x0:x0 + 2 * px], glyph(kind, ch, px))
     if stroke:
         strip = ndi.maximum_filter(strip, size=2 * stroke + 1)
     ys, xs = np.where(strip > 0.02)
@@ -455,7 +493,7 @@ def seal(text, size, seed):
     cut = np.zeros((n, n), np.float32)                                # 글꼴에 없어 조합해 만든 글자
     for ch, (fx, fy) in zip(text, cells):
         cx, cy = pad + size * fx, pad + size * fy
-        if ch in COMPOSE:
+        if ch in MADE:
             g = glyph("small", ch, int(size * scale))
             ys, xs = np.where(g > 0.02)
             g = g[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
@@ -628,6 +666,82 @@ def place_portrait(canvas, name):
 
 # ───────────────────────── 카드 조립 ─────────────────────────
 
+def draw_frame(canvas, seed):
+    """붓으로 그은 네 변의 테두리."""
+    th = 3.4 * S
+    over = 9 * S
+    for i, (x, y, length, vertical) in enumerate([
+            (M - over, M, W - 2 * M + 2 * over, False),
+            (M - over, H - M, W - 2 * M + 2 * over, False),
+            (M, M - over, H - 2 * M + 2 * over, True),
+            (W - M, M - over, H - 2 * M + 2 * over, True)]):
+        a = brush_line(length, th, seed + 10 + i)
+        if i == 1:
+            a = a[:, ::-1]
+        if vertical:
+            a = a.T if i == 2 else a.T[::-1]
+            paint(canvas, a, INK, (x - a.shape[1] / 2, y))
+        else:
+            paint(canvas, a, INK, (x, y - a.shape[0] / 2))
+
+
+def save_card(canvas, name):
+    os.makedirs(OUT_DIR, exist_ok=True)
+    big = Image.fromarray((np.clip(canvas, 0, 1) * 255 + 0.5).astype(np.uint8))
+    big.save(os.path.join(OUT_DIR, f"{name}@2x.png"), optimize=True)
+    small = big.resize((W // S, H // S), Image.LANCZOS)
+    small.save(os.path.join(OUT_DIR, f"{name}.png"), optimize=True)
+    return os.path.join(OUT_DIR, f"{name}.png")
+
+
+def find_scene(name):
+    for ext in (".webp", ".png", ".jpg", ".jpeg"):
+        path = os.path.join(SCENE_DIR, name + ext)
+        if os.path.exists(path):
+            return path
+    return None
+
+
+def make_scene(name):
+    """장소 그림의 아래쪽 빈 바닥에 붓글씨 제목을 얹는다. 큰 한자, 낙관, 붉은 붓선 사이의 한글 이름."""
+    hanja, seal_text = SCENES[name]
+    seed = zlib.crc32(name.encode("utf-8"))
+    rng = np.random.default_rng(seed)
+    canvas = np.ones((H, W, 3), np.float32)
+    frame = inside()[..., None]
+    canvas = canvas * (1 - frame) + background(find_scene(name)) * frame
+
+    cx = W / 2
+    hanja_a, hbox = hanja_alpha(hanja, "hanja", 84 * S, cx, 345 * S,
+                                align="center", valign="top", stroke=int(0.5 * S))
+    cap_a, cbox = text_alpha(name, font("hangul", 40 * S), cx, 452 * S, align="center")
+
+    # 제목 자리의 그림을 안개처럼 옅게 지운다
+    yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+    drift = (noise2d(np.random.default_rng(seed + 50), W, H, 120 * S, 60 * S, octaves=3) - 0.5) * 70 * S
+    reach = np.hypot((xx - cx + drift) / ((hbox[2] - hbox[0]) / 2 + 190 * S),
+                     (yy - 413 * S + drift * 0.4) / (105 * S))
+    canvas[:] = 1 - (1 - canvas) * (1 - 0.78 * sstep(1.0, 0.45, reach)[..., None] * frame)
+
+    draw_frame(canvas, seed)
+    paint(canvas, roughen(hanja_a, rng, amp=0.7 * S, cell=14 * S), INK)
+    seal_size = 50 * S
+    paint(canvas, seal(seal_text, seal_size, seed + 30), RED,
+          (hbox[2] + 16 * S - 14, hbox[3] - seal_size - 14 - 2 * S))
+    paint(canvas, roughen(cap_a, rng, amp=0.8 * S, cell=18 * S) * 0.90, INK)
+
+    # 한글 이름 양옆으로 바깥을 향해 그은 붉은 붓선
+    reach_x = (hbox[2] - hbox[0]) / 2 + 30 * S
+    for side, x_in in ((-1, cbox[0] - 20 * S), (1, cbox[2] + 20 * S)):
+        length = int(reach_x - abs(x_in - cx))
+        line = brush_stroke(length, 9 * S, seed + 20 + side, dry_start=0.45, head=8)
+        y = 454 * S - line.shape[0] / 2
+        paint(canvas, line if side > 0 else line[:, ::-1], RED, (x_in if side > 0 else x_in - length, y))
+    paint(canvas, splatter(rng, 9, hbox[0] - 18 * S, hbox[3] - 14 * S, 14 * S, 18 * S, 0.7 * S, 2.6 * S), INK)
+    paint(canvas, splatter(rng, 10, cx + reach_x + 16 * S, 454 * S, 20 * S, 9 * S, 0.7 * S, 3.0 * S), INK)
+    return save_card(canvas, name)
+
+
 def make_card(name, label=None):
     label = label or LABEL_STYLE
     hanja, title, seal_text, group = CARDS[name]
@@ -654,21 +768,7 @@ def make_card(name, label=None):
     place_portrait(canvas, name)
 
     # 3. 붓으로 그은 테두리
-    th = 3.4 * S
-    over = 9 * S
-    for i, (x, y, length, vertical) in enumerate([
-            (M - over, M, W - 2 * M + 2 * over, False),
-            (M - over, H - M, W - 2 * M + 2 * over, False),
-            (M, M - over, H - 2 * M + 2 * over, True),
-            (W - M, M - over, H - 2 * M + 2 * over, True)]):
-        a = brush_line(length, th, seed + 10 + i)
-        if i == 1:
-            a = a[:, ::-1]
-        if vertical:
-            a = a.T if i == 2 else a.T[::-1]
-            paint(canvas, a, INK, (x - a.shape[1] / 2, y))
-        else:
-            paint(canvas, a, INK, (x, y - a.shape[0] / 2))
+    draw_frame(canvas, seed)
 
     # 4. 이름표
     tail = (label_slip if label == "slip" else label_underline)(canvas, name, title, group, seed, rng)
@@ -698,24 +798,23 @@ def make_card(name, label=None):
             gy = b[3] + 7 * S
         paint(canvas, brush_line(int(gy - M - 26 * S), 1.6 * S, seed + 40).T, INK, (M + 62 * S, M + 30 * S))
 
-    os.makedirs(OUT_DIR, exist_ok=True)
-    big = Image.fromarray((np.clip(canvas, 0, 1) * 255 + 0.5).astype(np.uint8))
-    big.save(os.path.join(OUT_DIR, f"{name}@2x.png"), optimize=True)
-    small = big.resize((W // S, H // S), Image.LANCZOS)
-    small.save(os.path.join(OUT_DIR, f"{name}.png"), optimize=True)
-    return os.path.join(OUT_DIR, f"{name}.png")
+    return save_card(canvas, name)
 
 
 if __name__ == "__main__":
     asked = sys.argv[1:]
     for who in asked:
-        if who not in CARDS:
-            sys.exit(f"등록되지 않은 인물: {who}")
-        if not find_src(who):
+        if who in SCENES:
+            if not find_scene(who):
+                sys.exit(f"그림이 없습니다: cards/scene/{who}.webp")
+        elif who not in CARDS:
+            sys.exit(f"등록되지 않은 이름: {who}")
+        elif not find_src(who):
             sys.exit(f"그림이 없습니다: cards/src/{who}.webp")
-    todo = asked or [n for n in CARDS if find_src(n)]
+    todo = asked or [n for n in CARDS if find_src(n)] + [n for n in SCENES if find_scene(n)]
     for who in todo:
-        print(make_card(who))
+        print(make_scene(who) if who in SCENES else make_card(who))
     if not asked:
         waiting = [n for n in CARDS if not find_src(n)]
-        print(f"완성 {len(todo)}명, 그림 대기 {len(waiting)}명: {' '.join(waiting)}")
+        done = sum(n in CARDS for n in todo)
+        print(f"완성 {done}명, 장소 {len(todo) - done}곳, 그림 대기 {len(waiting)}명: {' '.join(waiting)}")
