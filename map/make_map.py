@@ -129,10 +129,10 @@ CSS = """
 *{box-sizing:border-box}
 html,body{margin:0;background:#fff}
 .sheet{width:528px;padding:36px 20px 32px;color:var(--ink);font-family:var(--body);word-break:keep-all}
-.head{display:flex;align-items:center;gap:14px;padding:0 10px 14px}
+.head{display:flex;align-items:center;gap:14px;padding:0 10px 12px}
 .stamp{flex:none;width:62px;height:62px;border-radius:7px;background:var(--seal);color:#fff;font:400 42px/62px var(--hanja);text-align:center;filter:url(#rough)}
 .head small{display:block;font:400 15px/1 var(--hanja);letter-spacing:.34em;color:var(--soft)}
-.head h1{margin:2px 0 0;font:400 66px/.86 var(--title);white-space:nowrap}
+.head h1{margin:13px 0 0;font:400 66px/.86 var(--title);white-space:nowrap}
 .when{margin:0;padding:9px 10px 0;border-top:4px double var(--ink);font-size:17.5px;color:var(--soft)}
 .when b{color:var(--ink)}
 .run{display:flex;align-items:baseline;justify-content:space-between;padding:0 10px 10px;border-bottom:4px double var(--ink);font:400 17px/1 var(--hanja);letter-spacing:.3em}
@@ -359,14 +359,38 @@ const {chromium} = require('playwright');
 
 
 # ── 한지 바탕 ────────────────────────────────────────────────────────────────
+def clean(bg):
+    """한지 바탕 그림을 다듬는다: 테두리 선 둘레의 잔 티를 지우고, 찢긴 테두리 바깥은 투명하게 한다."""
+    rgb = np.asarray(Image.open(bg).convert("RGB"), np.float32) / 255
+    lab, _ = ndi.label(rgb.mean(2) < 0.6, np.ones((3, 3)))
+    size = np.bincount(lab.ravel())
+    speck = ndi.binary_dilation((lab > 0) & (size[lab] < 0.2 * size[1:].max()), iterations=3)    # 테두리 선에서 떨어진 점과 고리
+    near = ndi.distance_transform_edt(speck | (rgb.mean(2) < 0.8), return_distances=False, return_indices=True)
+    rgb[speck] = rgb[near[0][speck], near[1][speck]]
+    lab, _ = ndi.label(rgb.mean(2) > 0.8)                        # 밝은 곳을 가장자리에서부터 채워 나가면 테두리 선 바깥이다
+    size = np.bincount(lab.ravel())
+    rim = np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))
+    outside = np.isin(lab, rim[rim > 0])
+    if outside.mean() > 0.2:
+        raise SystemExit(f"{bg}: 테두리 선이 끊겨 있어 바깥을 가려낼 수 없다")
+    loops = np.unique(lab[ndi.binary_dilation(outside, iterations=5) & (lab > 0)])     # 선이 말려 생긴 작은 고리도 바깥으로 친다
+    outside |= np.isin(lab, [k for k in loops if size[k] < 400])
+    lab, _ = ndi.label(~outside)                                 # 종이 한 덩어리만 남기고, 떨어진 조각과 실오라기는 버린다
+    body = lab == np.bincount(lab.ravel())[1:].argmax() + 1
+    body = ndi.binary_opening(body, ndi.generate_binary_structure(2, 1), iterations=3)
+    rgb[~ndi.binary_erosion(body, iterations=2)] = 0.07          # 다듬은 가장자리를 따라 먹선을 다시 긋는다
+    alpha = np.clip(ndi.gaussian_filter(body.astype(np.float32), 0.7), 0, 1)
+    return np.dstack([rgb * alpha[..., None], alpha])            # 알파를 미리 곱해 둔다
+
+
 def mount(page, bg):
-    """흰 바탕에 찍은 페이지를 한지 바탕 그림 위에 먹처럼 곱해 올린다. 바탕은 페이지 크기에 맞춰 늘린다."""
+    """흰 바탕에 찍은 페이지를 한지 바탕 위에 먹처럼 곱해 올린다. 바탕은 페이지 크기에 맞춰 늘린다."""
     ink = 1 - np.asarray(page.convert("RGB"), np.float32) / 255
     h, w = ink.shape[:2]
-    paper = Image.open(bg).convert("RGB").resize((w + 2 * MARGIN, h + 2 * MARGIN), Image.LANCZOS)
-    paper = np.asarray(paper, np.float32) / 255
-    paper[MARGIN:MARGIN + h, MARGIN:MARGIN + w] *= 1 - 0.94 * ink
-    return Image.fromarray((paper * 255 + 0.5).astype(np.uint8))
+    paper = Image.fromarray((clean(bg) * 255 + 0.5).astype(np.uint8), "RGBa").resize((w + 2 * MARGIN, h + 2 * MARGIN), Image.LANCZOS)
+    paper = np.asarray(paper.convert("RGBA"), np.float32) / 255
+    paper[MARGIN:MARGIN + h, MARGIN:MARGIN + w, :3] *= 1 - 0.94 * ink
+    return Image.fromarray((paper * 255 + 0.5).astype(np.uint8), "RGBA")
 
 
 if __name__ == "__main__":
