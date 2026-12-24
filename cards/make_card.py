@@ -526,9 +526,11 @@ def load_portrait(path):
     keep = sstep(18, 5, ndi.distance_transform_edt(bg))[..., None]
     soft = 1 - (1 - img) * keep if bgc.min() > 0.8 else np.ones_like(img)
 
-    # 인물이 그림 좌우 끝에서 잘렸다면 그 자리를 부드럽게 흐린다
-    edge = np.minimum(np.arange(w), np.arange(w)[::-1]) / (0.045 * w)
-    feather = sstep(0, 1, edge.astype(np.float32))[None, :]
+    # 인물이 그림 좌우 끝에서 잘렸다면 그 자리를 물감이 번지다 만 것처럼 들쭉날쭉하게 흐린다
+    rng = np.random.default_rng(zlib.crc32(os.path.basename(path).encode("utf-8")))
+    edge = np.minimum(np.arange(w), np.arange(w)[::-1])[None, :].astype(np.float32)
+    wobble = noise2d(rng, w, h, 0.06 * w, octaves=3) * 0.09 * w
+    feather = sstep(0, 1, (edge - wobble) / (0.05 * w))
     return img, fig * feather, 1 - (1 - soft) * feather[..., None]
 
 
