@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """후한 13주 세력도(189년 음력 7월). 휴대폰 화면에 맞춘 세로 두루마리 석 장을 만든다.
 
-    python3 map/make_map.py   ->  map/out/세력도 1 지도.png, 세력도 2 낙양.png, 세력도 3 천하.png (폭 1080)
+    python3 map/make_map.py   ->  map/out/map-1.png(지도), map-2.png(낙양), map-3.png(천하) (폭 1080)
 
 첫 장은 인물과 세력을 모두 올린 지도 한 장, 둘째·셋째 장은 그 설명이다.
 
@@ -309,7 +309,7 @@ def sheets(src):
     two = (run("189년 음력 7월") + h2("京", "낙양 정국", "洛陽") + "<dl>" + "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in COURT) + "</dl>"
            + f'<p class="note">{COURT_NOTE}</p>' + rows(*ARMY) + foot(2))
     three = run("189년 음력 7월") + "".join(rows(*sec) for sec in REALM) + foot(3)
-    return [("세력도 1 지도", one), ("세력도 2 낙양", two), ("세력도 3 천하", three)]
+    return [("map-1", one), ("map-2", two), ("map-3", three)]
 
 
 def font_faces():
