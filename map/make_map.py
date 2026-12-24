@@ -41,14 +41,14 @@ SIZE = (1880, 1881)             # 지도 좌표계
 # ── 주 ───────────────────────────────────────────────────────────────────────
 # id: (한글, 한자, 물감 색, 이름 자리 x, y, 큰 글씨 여부)
 PROV = {
-    "sarye": ("사례", "司隸", (238, 150, 140), 832, 714, False),
+    "sarye": ("사례", "司隸", (238, 150, 140), 840, 700, False),
     "yeju": ("예주", "豫州", (246, 222, 120), 1200, 752, False),
-    "yeonju": ("연주", "兗州", (150, 195, 236), 1300, 524, False),
+    "yeonju": ("연주", "兗州", (150, 195, 236), 1296, 520, False),
     "seoju": ("서주", "徐州", (247, 176, 128), 1512, 722, False),
     "cheongju": ("청주", "靑州", (150, 214, 170), 1590, 425, False),
     "giju": ("기주", "冀州", (240, 196, 120), 1262, 352, False),
     "yuju": ("유주", "幽州", (196, 172, 226), 1610, 128, False),
-    "byeongju": ("병주", "幷州", (176, 208, 150), 812, 318, True),
+    "byeongju": ("병주", "幷州", (176, 208, 150), 830, 300, True),
     "ryangju": ("양주", "涼州", (164, 188, 218), 350, 385, True),
     "ikju": ("익주", "益州", (226, 192, 124), 545, 1030, True),
     "hyeongju": ("형주", "荊州", (160, 212, 162), 940, 1005, True),
@@ -70,9 +70,9 @@ MARKS = [
 CAPITAL = (1034, 608)
 # 도적 떼: (cx, cy, rx, ry, 기울기, 이름, 글자 x, y)
 UNREST = [
-    (966, 443, 50, 64, 0, "백파적", 966, 366),
-    (1128, 386, 44, 100, -10, "흑산적", 1118, 272),
-    (1455, 526, 104, 58, -18, "황건 잔당", 1735, 478),
+    (966, 443, 50, 64, 0, "백파적", 966, 368),
+    (1128, 386, 44, 100, -10, "흑산적", 1118, 276),
+    (1455, 526, 104, 58, -18, "황건 잔당", 1700, 500),
     (506, 527, 120, 78, -24, "", 0, 0),
 ]
 TRIBES = [("선비", 930, 66), ("오환", 1330, 60), ("남흉노", 800, 196), ("강", 236, 660), ("산월", 1380, 1225)]
@@ -264,14 +264,14 @@ def map_svg(src):
         s.append(f'<ellipse cx="{cx}" cy="{cy}" rx="{rx}" ry="{ry}" transform="rotate({rot} {cx} {cy})" fill="url(#hatch)" '
                  f'stroke="#131210" stroke-width="{1.5 * u:.1f}" stroke-dasharray="{5 * u:.1f} {3.5 * u:.1f}"/>')
     for name, hanja, _, x, y, big in PROV.values():
-        s.append(text("pv", x, y, name, (23 if big else 18) * u))
+        s.append(text("pv", x, y, name, (19.5 if big else 15) * u))
         if big:
-            s.append(text("ph", x, y + 15 * u, hanja, 13 * u, halo=0.3))
-    s += [text("tr", x, y, n, 14 * u) for n, x, y in TRIBES + RIVERS]
-    s += [text("un", tx, ty, n, 13.5 * u) for *_, n, tx, ty in UNREST if n]
-    s += [mark(k, x, y, n, side, 15 * u, 15 * u) for k, x, y, n, side in MARKS]
+            s.append(text("ph", x, y + 13 * u, hanja, 11.5 * u, halo=0.3))
+    s += [text("tr", x, y, n, 12 * u) for n, x, y in TRIBES + RIVERS]
+    s += [text("un", tx, ty, n, 11.5 * u) for *_, n, tx, ty in UNREST if n]
+    s += [mark(k, x, y, n, side, 12.5 * u, 12.5 * u) for k, x, y, n, side in MARKS]
     cx, cy = CAPITAL
-    s.append(badge("京", cx, cy, 20 * u) + text("nm", cx - 30, cy + 27 * u, "낙양", 18 * u))
+    s.append(badge("京", cx, cy, 17 * u) + text("nm", cx - 18, cy + 22.5 * u, "낙양", 15 * u))
     return "".join(s) + "</svg>"
 
 
