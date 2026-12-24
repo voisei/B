@@ -122,10 +122,12 @@ CARDS = {
 #   head_x  그림에서 머리 중심의 가로 위치(원본 픽셀)
 PLACE = {
     "유협": dict(scale=0.68, top=28, head_x=416),
-    "손권": dict(scale=0.58),          # 얼굴이 크게 잡힌 그림이라 줄여서 어깨까지 보이게
-    "제갈량": dict(scale=0.55),        # 깃털을 든 손까지 보이게
+    "손권": dict(scale=0.58, head_x=360),     # 얼굴이 크게 잡힌 그림이라 줄여서 어깨까지 보이게
+    "제갈량": dict(scale=0.55, head_x=433),   # 깃털을 든 손까지 보이게
     "사마의": dict(scale=0.56),        # 품에 안은 죽간 윗부분이 보이게
     "손책": dict(scale=0.50),          # 브이를 한 손까지 보이게
+    "마등": dict(scale=0.58),          # 정사각 그림. 어깨 갑옷까지 보이게
+    "한수": dict(head_x=408),
 }
 
 
@@ -531,6 +533,12 @@ def load_portrait(path):
     edge = np.minimum(np.arange(w), np.arange(w)[::-1])[None, :].astype(np.float32)
     wobble = noise2d(rng, w, h, 0.06 * w, octaves=3) * 0.09 * w
     feather = sstep(0, 1, (edge - wobble) / (0.05 * w))
+    # 실제로 끝에 닿은 높이에서만 흐린다. 끝 가까이 왔을 뿐 닿지 않은 어깨·소매는 그대로 둔다
+    reach = np.zeros((h, w), np.float32)
+    for cols, side in ((slice(0, 3), slice(0, w // 2)), (slice(w - 3, w), slice(w // 2, w))):
+        hit = (fig[:, cols] > 0.5).any(axis=1).astype(np.float32)
+        reach[:, side] = np.clip(ndi.gaussian_filter1d(hit, 0.02 * h) * 3, 0, 1)[:, None]
+    feather = 1 - reach * (1 - feather)
     return img, fig * feather, 1 - (1 - soft) * feather[..., None]
 
 
@@ -539,9 +547,14 @@ def place_portrait(canvas, name):
     h0, w0 = fig.shape
     cfg = PLACE.get(name, {})
 
-    rows = np.where((fig > 0.5).sum(axis=1) > 3)[0]
+    solid = fig > 0.5
+    lab, n = ndi.label(solid)
+    if n > 1:                                                        # 종이의 작은 얼룩 점은 빼고 위치를 잡는다
+        area = ndi.sum(solid, lab, np.arange(1, n + 1))
+        solid = np.isin(lab, 1 + np.where(area >= 1.5e-4 * h0 * w0)[0])
+    rows = np.where(solid.sum(axis=1) > 3)[0]
     top_row = int(rows[0]) if len(rows) else 0
-    cols = np.where((fig[top_row:top_row + int(0.22 * h0)] > 0.5).any(axis=0))[0]
+    cols = np.where(solid[top_row:top_row + int(0.22 * h0)].any(axis=0))[0]
     head_x = cfg.get("head_x", (cols[0] + cols[-1]) / 2 if len(cols) else w0 / 2)
     top = cfg.get("top", max(0.0, top_row - 34 * h0 / 1216))
     sc = cfg.get("scale", 0.68 * 1216 / h0) * S
