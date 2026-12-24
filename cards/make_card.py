@@ -4,6 +4,7 @@
 
 흰 종이 위에 먹으로 그린 듯한 배너 카드를 만든다. 붓자국, 테두리, 낙관은
 코드로 그리고, 배경(cards/bg.webp)과 인물 그림만 외부 파일을 쓴다.
+cards/bg/<이름>.webp 를 두면 그 인물만 전용 배경을 쓴다.
 
 사용법
     python3 cards/make_card.py 유협 하진    # 고른 인물만
@@ -33,6 +34,7 @@ FONT_DIR = os.path.join(HERE, "fonts")
 SRC_DIR = os.path.join(HERE, "src")
 OUT_DIR = os.path.join(HERE, "out")
 BG_PATH = os.path.join(HERE, "bg.webp")   # 수묵 배경 그림. 없으면 달과 산을 코드로 그린다
+BG_DIR = os.path.join(HERE, "bg")         # 인물 전용 배경: cards/bg/<이름>.webp 가 있으면 그것을 쓴다
 
 FONT_URL = "https://raw.githubusercontent.com/google/fonts/main/ofl/"
 FONTS = {
@@ -136,6 +138,12 @@ PLACE = {
     "공손찬": dict(scale=0.58, head_x=515),   # 정사각 그림. 어깨 갑옷까지 보이게. 머리 뒤 끈은 빼고 얼굴을 가운데로
 }
 
+# 이름표 뒤 안개를 인물별로 조절. 전용 배경의 그림이 이름표 자리에 걸칠 때 쓴다.
+# strength 는 지우는 정도(기본 0.80), rise 는 이름 위로 안개가 올라가는 높이(기본 70)
+MIST = {
+    "화웅": dict(strength=0.5, rise=18),      # 언덕 위 수탉의 발이 지워지지 않게 옅고 낮게
+}
+
 
 # ───────────────────────── 기본 도구 ─────────────────────────
 
@@ -217,9 +225,18 @@ def roughen(alpha, rng, amp=2.0, cell=22):
     return ndi.map_coordinates(alpha, [yy + dy, xx + dx], order=1, mode="constant")
 
 
-def background():
+def find_bg(name):
+    """인물 전용 배경이 있으면 그 경로를, 없으면 공용 배경(없으면 None)을 돌려준다."""
+    for ext in (".webp", ".png", ".jpg", ".jpeg"):
+        path = os.path.join(BG_DIR, name + ext)
+        if os.path.exists(path):
+            return path
+    return BG_PATH if os.path.exists(BG_PATH) else None
+
+
+def background(path):
     """수묵 배경 그림을 캔버스에 꽉 차게 맞춰 불러온다. 종이색은 순백으로 맞춘다."""
-    im = Image.open(BG_PATH).convert("RGB")
+    im = Image.open(path).convert("RGB")
     k = max(W / im.width, H / im.height)
     im = im.resize((round(im.width * k), round(im.height * k)), Image.LANCZOS)
     x, y = (im.width - W) // 2, (im.height - H) // 2
@@ -452,16 +469,17 @@ def vtext_alpha(text, f, cx, y, cell):
     return np.asarray(im, np.float32) / 255, y
 
 
-def label_mist(canvas, name, title, seed):
-    """이름표가 놓일 왼쪽 아래 배경을 안개처럼 옅게 지운다. 글씨가 산 그림에 묻히지 않게 하려는 것."""
+def label_mist(canvas, name, title, seed, strength=0.80, rise=70):
+    """이름표가 놓일 왼쪽 아래 배경을 안개처럼 옅게 지운다. 글씨가 산 그림에 묻히지 않게 하려는 것.
+    strength 는 지우는 정도, rise 는 이름 위로 안개가 올라가는 높이."""
     y = 392 * S
     _, box = text_alpha(name, font("hangul", 92 * S), 66 * S, y)
     _, tbox = text_alpha(title, font("hangul", 46 * S), box[2] + 22 * S, y + 12 * S)
     rng = np.random.default_rng(seed + 50)
     yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
     drift = (noise2d(rng, W, H, 120 * S, 60 * S, octaves=3) - 0.5) * 90 * S
-    m = sstep(box[1] - 70 * S, box[1] + 6 * S, yy + drift * 0.5) * sstep(tbox[2] + 200 * S, tbox[2] + 20 * S, xx + drift)
-    canvas[:] = 1 - (1 - canvas) * (1 - 0.80 * m[..., None])
+    m = sstep(box[1] - rise * S, box[1] + 6 * S, yy + drift * 0.5) * sstep(tbox[2] + 200 * S, tbox[2] + 20 * S, xx + drift)
+    canvas[:] = 1 - (1 - canvas) * (1 - strength * m[..., None])
 
 
 def label_underline(canvas, name, title, group, seed, rng):
@@ -593,8 +611,9 @@ def make_card(name, label=None):
 
     # 1. 배경: 수묵 그림이 있으면 그것을, 없으면 코드로 그린 달과 먼 산을 테두리 안쪽에 깐다
     frame = inside()[..., None]
-    if os.path.exists(BG_PATH):
-        canvas = canvas * (1 - frame) + background() * frame
+    bg_path = find_bg(name)
+    if bg_path:
+        canvas = canvas * (1 - frame) + background(bg_path) * frame
     else:
         head_x = PLACE.get(name, {}).get("cx", 850) * S
         wash = moon(head_x + 135 * S, 178 * S, 150 * S, seed + 1)
@@ -603,7 +622,7 @@ def make_card(name, label=None):
         canvas *= 1 - np.clip(wash, 0, 0.6)[..., None] * frame * (1 - INK * 2.2)
 
     if label != "slip":
-        label_mist(canvas, name, title, seed)
+        label_mist(canvas, name, title, seed, **MIST.get(name, {}))
 
     # 2. 인물
     place_portrait(canvas, name)
