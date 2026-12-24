@@ -84,9 +84,9 @@ COURT = [
     ("외척", "<b>하진</b> 대장군 · <b>하묘</b> 거기장군 · <b>무양군</b> · <b>하씨</b>"),
     ("환관", "<b>장양 · 조충 · 곽승 · 단규 · 필람 · 하운 · 손장</b>"),
     ("사족", "<b>원외</b> 태부 · <b>원소 · 원술 · 조조 · 순우경</b>"),
-    ("조정", "<b>노식 · 왕윤 · 진림 · 순유 · 유표 · 가후</b>*"),
+    ("조정", "<b>노식 · 왕윤 · 진림 · 순유 · 유표 · 가후</b>"),
     ("휘하", "<b>오광 · 장장</b> 하진의 부곡 · <b>민공</b> 하남 속리"),
-    ("그 밖", "<b>초선</b> 왕윤 부중 · <b>아란</b> 장락궁 · <b>사마의</b>*"),
+    ("그 밖", "<b>초선</b> 왕윤 부중 · <b>아란</b> 장락궁 · <b>사마의</b>"),
 ]
 COURT_NOTE = "외척과 사족은 환관을 뿌리 뽑으려 하고, 환관은 태후의 비호에 매달린다. 결정은 임조한 태후의 몫이다."
 ARMY = ("軍", "도성 밖의 군대", [
@@ -110,7 +110,7 @@ REALM = [
         ("청주 · 서주", "", "다시 일어난 황건 무리."),
     ]),
     ("才", "재야와 다음 세대", [
-        ("유비 · 관우 · 장비", "", "청주 고당 일대의 말단 관리*"),
+        ("유비 · 관우 · 장비", "", "청주 고당 일대의 말단 관리."),
         ("순욱 · 곽가", "", "영천. 스물일곱과 스무 살, 아직 출사 전."),
         ("손책 · 손권 · 주유", "", "수춘과 여강. 열다섯, 여덟, 열다섯 살."),
         ("제갈량 · 육의", "", "낭야와 오군. 아홉 살, 일곱 살."),
@@ -118,7 +118,6 @@ REALM = [
 ]
 GIST = ("서쪽 양주와 북쪽 병주·기주에 반기가 치솟고, 낙양에서는 외척과 사족이 환관을 베고자 동탁과 정원의 칼을 빌리려 한다. "
         "허나 그 칼끝이 끝내 누구를 향할지는 아무도 모른다.")
-FOOT = "* 소재는 추정"
 
 CSS = """
 :root{
@@ -290,8 +289,8 @@ def rows(kind, title, items):
     return "".join(out) + "</div>"
 
 
-def foot(n, note=""):
-    return f'<div class="foot"><span>{note}</span><b>{"一二三"[n - 1]} / 三</b></div>'
+def foot(n):
+    return f'<div class="foot"><span></span><b>{"一二三"[n - 1]} / 三</b></div>'
 
 
 def run(title):
@@ -308,8 +307,8 @@ def sheets(src):
            '<p class="when"><b>189년 음력 7월</b> · 하진이 지방 군벌을 부르기 직전</p>'
            + map_svg(src) + f'<div class="legend">{legend}</div><p class="note">{GIST}</p>' + foot(1))
     two = (run("189년 음력 7월") + h2("京", "낙양 정국", "洛陽") + "<dl>" + "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in COURT) + "</dl>"
-           + f'<p class="note">{COURT_NOTE}</p>' + rows(*ARMY) + foot(2, FOOT))
-    three = run("189년 음력 7월") + "".join(rows(*sec) for sec in REALM) + foot(3, FOOT)
+           + f'<p class="note">{COURT_NOTE}</p>' + rows(*ARMY) + foot(2))
+    three = run("189년 음력 7월") + "".join(rows(*sec) for sec in REALM) + foot(3)
     return [("세력도 1 지도", one), ("세력도 2 낙양", two), ("세력도 3 천하", three)]
 
 
@@ -348,14 +347,20 @@ def clean(rgb):
     speck = ndi.binary_dilation((lab > 0) & (size[lab] < 0.2 * size[1:].max()), iterations=4)    # 테두리 선에서 떨어진 점
     near = ndi.distance_transform_edt(speck | (rgb.mean(2) < 0.8), return_distances=False, return_indices=True)
     rgb[speck] = rgb[near[0][speck], near[1][speck]]
-    lab, _ = ndi.label(rgb.mean(2) > 0.8)                        # 밝은 곳을 가장자리에서부터 채워 나가면 테두리 선 바깥이다
-    size = np.bincount(lab.ravel())
-    rim = np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))
-    outside = np.isin(lab, rim[rim > 0])
-    if outside.mean() > 0.2:
+    light = rgb.mean(2) > 0.8
+    for k in (1, 2, 3, 4):                                       # 선을 k 픽셀 두껍게 봐서 틈을 메우고, 가장자리에서부터 채워 바깥을 찾는다
+        lab, _ = ndi.label(~ndi.binary_dilation(~light, np.ones((3, 3)), iterations=k))
+        rim = np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))
+        outside = np.isin(lab, rim[rim > 0])
+        if outside.mean() < 0.2:
+            break
+    else:
         raise SystemExit("한지 바탕의 테두리 선이 끊겨 있어 바깥을 가려낼 수 없다")
-    loops = np.unique(lab[ndi.binary_dilation(outside, iterations=7) & (lab > 0)])     # 선이 말려 생긴 작은 고리도 바깥으로 친다
-    outside |= np.isin(lab, [k for k in loops if size[k] < 700])
+    outside = ndi.binary_dilation(outside, np.ones((3, 3)), iterations=k) & light
+    lab, _ = ndi.label(light)                                    # 선이 말려 생긴 작은 고리도 바깥으로 친다
+    size = np.bincount(lab.ravel())
+    loops = np.unique(lab[ndi.binary_dilation(outside, iterations=7) & light & ~outside])
+    outside |= np.isin(lab, [j for j in loops if size[j] < 700])
     lab, _ = ndi.label(~outside)                                 # 종이 한 덩어리만 남기고, 떨어진 조각과 실오라기는 버린다
     body = lab == np.bincount(lab.ravel())[1:].argmax() + 1
     body = ndi.binary_opening(body, ndi.generate_binary_structure(2, 1), iterations=4)
