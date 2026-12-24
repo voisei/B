@@ -137,6 +137,7 @@ PLACE = {
     "손견": dict(scale=0.58),          # 정사각 그림. 어깨의 호랑이 머리까지 보이게
     "초선": dict(scale=0.60, head_x=520),     # 정사각 그림. 둥근 부채까지 보이게
     "적토마": dict(scale=0.55, head_x=470),   # 정사각 그림. 갸웃한 얼굴을 가운데로
+    "노식": dict(scale=0.88),          # 정사각 그림에 인물이 멀어서 키운다
     "왕윤": dict(scale=0.88),          # 정사각 그림에 인물이 멀어서 키운다
     "진림": dict(scale=0.72),          # 정사각 그림. 붓 든 손까지 보이게
     "순우경": dict(scale=0.64),        # 정사각 그림. 어깨 갑옷까지 보이게
@@ -561,6 +562,14 @@ def load_portrait(path):
     ids = np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))
     bg = np.isin(lab, ids[ids > 0])
     bg = ndi.binary_dilation(bg, iterations=6, mask=blank)
+    # 인물에서 멀리 떨어진 작은 점(종이 티끌)은 배경으로 돌린다. 인물 가까이의 잔머리나 끈 조각은 둔다
+    parts, n = ndi.label(~bg)
+    if n > 1:
+        ids = np.arange(1, n + 1)
+        area = ndi.sum(np.ones_like(parts), parts, ids)
+        away = ndi.distance_transform_edt(parts != ids[np.argmax(area)])
+        gap = ndi.minimum(away, parts, ids)
+        bg |= np.isin(parts, ids[(area < 1.5e-4 * w * h) & (gap > 0.05 * h)])
     fig = 1 - ndi.gaussian_filter(bg.astype(np.float32), 1.0)
     keep = sstep(18, 5, ndi.distance_transform_edt(bg))[..., None]
     soft = 1 - (1 - img) * keep if bgc.min() > 0.8 else np.ones_like(img)
