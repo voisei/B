@@ -118,6 +118,7 @@ PLACE = {
     "손권": dict(scale=0.58),          # 얼굴이 크게 잡힌 그림이라 줄여서 어깨까지 보이게
     "제갈량": dict(scale=0.55),        # 깃털을 든 손까지 보이게
     "사마의": dict(scale=0.56),        # 품에 안은 죽간 윗부분이 보이게
+    "손책": dict(scale=0.50),          # 브이를 한 손까지 보이게
 }
 
 
@@ -465,7 +466,7 @@ def place_portrait(canvas, name):
     top_row = int(rows[0]) if len(rows) else 0
     cols = np.where((fig[top_row:top_row + int(0.22 * h0)] > 0.5).any(axis=0))[0]
     head_x = cfg.get("head_x", (cols[0] + cols[-1]) / 2 if len(cols) else w0 / 2)
-    top = cfg.get("top", top_row - 34 * h0 / 1216)
+    top = cfg.get("top", max(0.0, top_row - 34 * h0 / 1216))
     sc = cfg.get("scale", 0.68 * 1216 / h0) * S
     size = (round(w0 * sc), round(h0 * sc))
 
