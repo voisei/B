@@ -49,6 +49,8 @@ INK = np.array([0.07, 0.07, 0.08], np.float32)
 RED = np.array([0.74, 0.15, 0.11], np.float32)
 WHITE = np.array([1.0, 1.0, 1.0], np.float32)
 
+LABEL_STYLE = "underline"   # 이름표 방식: "underline"(먹글씨+붉은 밑줄) 또는 "slip"(세로 쪽지)
+
 # 이름: (큰 한자 이름, 이름 띠의 직함, 낙관 글자 2자 또는 4자, 왼쪽 위 소속)
 CARDS = {
     # 황실·외척
@@ -244,7 +246,7 @@ def brush_stroke(w, h, seed, dry_start=0.5, head=14, edge=0.07):
     return a.astype(np.float32)
 
 
-def brush_line(length, th, seed, wobble=1.6):
+def brush_line(length, th, seed, wobble=1.6, dryness=0.30):
     """가는 붓선 한 줄. 굵기가 조금씩 변하고 끝에서 먹이 마른다."""
     rng = np.random.default_rng(seed)
     hh = int(th * 4) + 8
@@ -256,7 +258,7 @@ def brush_line(length, th, seed, wobble=1.6):
     half = half * sstep(0.0, 0.010, tx) * (0.30 + 0.70 * sstep(1.0, 0.93, tx))
     a = sstep(half[None, :] + 0.8, half[None, :] - 0.8, np.abs(y - cy[None, :]))
     gaps = noise2d(rng, length, hh, cx=length / 40, cy=2.0)
-    thr = 0.30 + 0.28 * sstep(0.80, 1.0, tx)[None, :]
+    thr = dryness + 0.28 * sstep(0.80, 1.0, tx)[None, :]
     return (a * sstep(thr - 0.03, thr + 0.03, gaps)).astype(np.float32)
 
 
@@ -337,6 +339,67 @@ def seal(text, size, seed):
     return a
 
 
+def vtext_alpha(text, f, cx, y, cell):
+    """세로쓰기. 글자를 높이 cell 짜리 칸에 하나씩 넣어 위에서 아래로 쌓는다."""
+    im = Image.new("L", (W, H), 0)
+    d = ImageDraw.Draw(im)
+    for ch in text:
+        if ch == " ":
+            y += cell * 0.4
+            continue
+        l, t, r, b = d.textbbox((0, 0), ch, font=f, anchor="ls")
+        d.text((cx - (l + r) / 2, y + cell / 2 - (t + b) / 2), ch, font=f, fill=255, anchor="ls")
+        y += cell
+    return np.asarray(im, np.float32) / 255, y
+
+
+def label_underline(canvas, name, title, group, seed, rng):
+    """띠 없이 먹으로 쓴 이름과 직함, 그 아래 붉은 붓 밑줄. 밑줄 끝 위치를 돌려준다."""
+    y = 392 * S
+    name_a, box = text_alpha(name, font("hangul", 92 * S), 66 * S, y)
+    title_a, tbox = text_alpha(title, font("hangul", 46 * S), box[2] + 22 * S, y + 12 * S)
+    paint(canvas, roughen(name_a, rng, amp=1.0 * S, cell=18 * S), INK)
+    paint(canvas, roughen(title_a, rng, amp=0.8 * S, cell=18 * S) * 0.82, INK)
+    line_w = int(tbox[2] - 50 * S + 70 * S)
+    line = brush_stroke(line_w, 11 * S, seed + 20, dry_start=0.62, head=8)
+    paint(canvas, line, RED, (50 * S, 440 * S - 5 * S))
+    return 50 * S + line_w, 440 * S
+
+
+def label_slip(canvas, name, title, group, seed, rng):
+    """족자의 제목 쪽지처럼 세로로 쓴 이름표. 위에 소속, 큰 이름, 옆줄에 작은 직함."""
+    x0, y0 = M + 24 * S, M + 20 * S
+    pad, head_h = 11 * S, 38 * S
+    name_cell, title_cell = 76 * S, 36 * S
+    name_w, title_w = 84 * S, 38 * S
+    title_n = len(title.replace(" ", "")) + 0.4 * title.count(" ")
+    body_h = max(name_cell * len(name), title_cell * title_n + 12 * S)
+    w, h = int(pad + name_w + title_w + pad * 0.7), int(head_h + body_h + pad * 2.2)
+
+    canvas[y0:y0 + h, x0:x0 + w] = 1.0                                 # 쪽지 종이
+    th = 2.6 * S
+    for i, (x, y, length, vertical) in enumerate([
+            (x0 - 4 * S, y0, w + 8 * S, False), (x0 - 4 * S, y0 + h, w + 8 * S, False),
+            (x0, y0 - 4 * S, h + 8 * S, True), (x0 + w, y0 - 4 * S, h + 8 * S, True)]):
+        a = brush_line(int(length), th, seed + 20 + i, wobble=1.0, dryness=0.12)
+        if vertical:
+            paint(canvas, a.T, INK, (x - a.shape[0] / 2, y))
+        else:
+            paint(canvas, a, INK, (x, y - a.shape[0] / 2))
+
+    g_a, _ = text_alpha(group, font("small", 23 * S), x0 + w / 2, y0 + head_h / 2 + 2 * S, align="center")
+    paint(canvas, g_a * 0.9, INK)
+    rule = brush_line(int(w - pad * 1.6), 1.5 * S, seed + 25)
+    paint(canvas, rule, INK, (x0 + pad * 0.8, y0 + head_h - rule.shape[0] / 2))
+
+    top = y0 + head_h + pad
+    n_a, _ = vtext_alpha(name, font("hangul", 84 * S), x0 + pad + name_w / 2, top, name_cell)
+    t_a, _ = vtext_alpha(title, font("hangul", 37 * S), x0 + pad + name_w + title_w / 2, top + 8 * S, title_cell)
+    paint(canvas, roughen(n_a, rng, amp=1.0 * S, cell=18 * S), INK)
+    paint(canvas, roughen(t_a, rng, amp=0.7 * S, cell=18 * S) * 0.85, INK)
+    return None
+
+
 # ───────────────────────── 인물 그림 ─────────────────────────
 
 def load_portrait(path):
@@ -397,7 +460,8 @@ def place_portrait(canvas, name):
 
 # ───────────────────────── 카드 조립 ─────────────────────────
 
-def make_card(name):
+def make_card(name, label=None):
+    label = label or LABEL_STYLE
     hanja, title, seal_text, group = CARDS[name]
     seed = zlib.crc32(name.encode("utf-8"))
     rng = np.random.default_rng(seed)
@@ -430,15 +494,8 @@ def make_card(name):
         else:
             paint(canvas, a, INK, (x, y - a.shape[0] / 2))
 
-    # 4. 이름 띠. 글자가 먹이 꽉 찬 자리에 놓이도록 글자 길이에 맞춰 띠를 늘인다
-    band_h, band_y, band_x = 86 * S, 400 * S, M - 2 * S
-    name_a, box = text_alpha(name, font("hangul", 80 * S), 118 * S, band_y + 1 * S)
-    title_a, tbox = text_alpha(title, font("hangul", 46 * S), box[2] + 26 * S, band_y + 6 * S)
-    solid = tbox[2] + 22 * S - band_x
-    band_w = int(max(560 * S, solid + 250 * S))
-    band = brush_stroke(band_w, band_h, seed + 20, dry_start=max(0.56, solid / band_w))
-    paint(canvas, band, INK, (band_x, band_y - band_h / 2))
-    paint(canvas, roughen(np.maximum(name_a, title_a), rng, amp=1.0 * S, cell=18 * S), WHITE)
+    # 4. 이름표
+    tail = (label_slip if label == "slip" else label_underline)(canvas, name, title, group, seed, rng)
 
     # 5. 큰 한자 이름과 낙관
     hx = W - M - 46 * S
@@ -451,17 +508,19 @@ def make_card(name):
           (hx - seal_size - 14 + 2 * S, hbox[3] + 20 * S))
 
     # 6. 튄 먹 점
-    paint(canvas, splatter(rng, 26, band_x + 2 * S + band_w * 0.97, band_y, 34 * S, 20 * S, 0.8 * S, 4.5 * S), INK)
+    if tail:
+        paint(canvas, splatter(rng, 14, tail[0], tail[1], 26 * S, 12 * S, 0.7 * S, 3.6 * S), INK)
     paint(canvas, splatter(rng, 9, hbox[0] - 16 * S, hbox[3] - 10 * S, 14 * S, 22 * S, 0.7 * S, 2.6 * S), INK)
 
-    # 7. 왼쪽 위 세로 소속 표기
-    f = font("small", 25 * S)
-    gy = M + 34 * S
-    for ch in group:
-        a, b = text_alpha(ch, f, M + 40 * S, gy, align="center", valign="top")
-        paint(canvas, a * 0.86, INK)
-        gy = b[3] + 7 * S
-    paint(canvas, brush_line(int(gy - M - 26 * S), 1.6 * S, seed + 40).T, INK, (M + 62 * S, M + 30 * S))
+    # 7. 왼쪽 위 세로 소속 표기 (세로 쪽지는 소속을 쪽지 안에 넣는다)
+    if label != "slip":
+        f = font("small", 25 * S)
+        gy = M + 34 * S
+        for ch in group:
+            a, b = text_alpha(ch, f, M + 40 * S, gy, align="center", valign="top")
+            paint(canvas, a * 0.86, INK)
+            gy = b[3] + 7 * S
+        paint(canvas, brush_line(int(gy - M - 26 * S), 1.6 * S, seed + 40).T, INK, (M + 62 * S, M + 30 * S))
 
     os.makedirs(OUT_DIR, exist_ok=True)
     big = Image.fromarray((np.clip(canvas, 0, 1) * 255 + 0.5).astype(np.uint8))
