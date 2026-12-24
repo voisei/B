@@ -2,8 +2,8 @@
 # -*- coding: utf-8 -*-
 """수묵화풍 캐릭터 카드 생성기.
 
-흰 종이 위에 먹으로 그린 듯한 배너 카드를 만든다. 붓자국, 테두리, 낙관,
-달과 먼 산은 모두 코드로 그리며 인물 그림만 외부 파일을 쓴다.
+흰 종이 위에 먹으로 그린 듯한 배너 카드를 만든다. 붓자국, 테두리, 낙관은
+코드로 그리고, 배경(cards/bg.webp)과 인물 그림만 외부 파일을 쓴다.
 
 사용법
     python3 cards/make_card.py 유협 하진    # 고른 인물만
@@ -15,9 +15,10 @@
     cards/out/<이름>.png      1536x512
     cards/out/<이름>@2x.png   3072x1024
 
-필요 패키지: pillow, numpy, scipy (fonttools 가 있으면 글꼴에 없는 한자를 자동으로 가려낸다)
+필요 패키지: pillow, numpy, scipy
 글꼴은 cards/fonts 에 없으면 구글 폰트 저장소에서 내려받는다.
 """
+import functools
 import os
 import subprocess
 import sys
@@ -37,10 +38,16 @@ FONT_URL = "https://raw.githubusercontent.com/google/fonts/main/ofl/"
 FONTS = {
     "hanja": ("YujiBoku-Regular.ttf", "yujiboku/"),             # 붓으로 쓴 해서체
     "small": ("YujiSyuku-Regular.ttf", "yujisyuku/"),
-    "fallback": ("LXGWWenKaiTC-Bold.ttf", "lxgwwenkaitc/"),     # 위 글꼴에 없는 한자용 해서체
     "hangul": ("EastSeaDokdo-Regular.ttf", "eastseadokdo/"),    # 마른 붓 한글
 }
-MISSING_IN_HANJA_FONT = set("傕瓚詡")   # fonttools 가 없을 때 쓰는 목록
+
+# 붓글씨 글꼴에 없는 한자는 같은 글꼴의 다른 글자에서 부수를 잘라 붙여 만든다.
+# 없는 글자: ((왼쪽 부수를 가져올 글자, 자를 구간), (오른쪽 부수를 가져올 글자, 자를 구간))
+COMPOSE = {
+    "詡": (("訓", 0.35, 0.60), ("翔", 0.35, 0.60)),   # 言 + 羽  (가후 賈詡)
+    "瓚": (("珠", 0.28, 0.50), ("讚", 0.28, 0.50)),   # 王 + 贊  (공손찬 公孫瓚)
+    "傕": (("催", 0.20, 0.42), ("確", 0.30, 0.52)),   # 亻 + 隺  (이각 李傕)
+}
 
 S = 2                      # 내부 작업 배율
 W, H = 1536 * S, 512 * S   # 작업 캔버스
@@ -135,17 +142,6 @@ def font_path(kind):
 
 def font(kind, size):
     return ImageFont.truetype(font_path(kind), int(size))
-
-
-def hanja_font(text, size):
-    """큰 한자 이름에 쓸 글꼴. 붓글씨 글꼴에 없는 글자가 있으면 이름 전체를 대체 글꼴로 쓴다."""
-    try:
-        from fontTools.ttLib import TTFont
-        cmap = TTFont(font_path("hanja"), lazy=True).getBestCmap()
-        missing = any(ord(c) not in cmap for c in text)
-    except ImportError:
-        missing = any(c in MISSING_IN_HANJA_FONT for c in text)
-    return font("fallback", size * 0.93) if missing else font("hanja", size)
 
 
 def find_src(name):
@@ -320,6 +316,76 @@ def mountains(seed, base_y, height, strength, x_fade):
 
 # ───────────────────────── 글자와 낙관 ─────────────────────────
 
+def split_glyph(a, lo, hi):
+    """글자를 좌우 부수로 나눈다. 글자 너비의 lo~hi 구간에서 먹을 가장 적게 지나는 세로 길을 따라 자른다."""
+    xs = np.where((a > 0.5).any(0))[0]
+    c0, c1 = int(xs[0] + (xs[-1] - xs[0]) * lo), int(xs[0] + (xs[-1] - xs[0]) * hi)
+    cost = ndi.gaussian_filter(a, 1.0)[:, c0:c1] * 10
+    cost = cost + 0.002 * np.abs(np.arange(c1 - c0) - (c1 - c0) / 2)[None, :]
+    h, w = cost.shape
+    acc, back = cost.copy(), np.zeros((h, w), int)
+    for y in range(1, h):
+        best, arg = np.full(w, np.inf), np.zeros(w, int)
+        for k in (0, -1, 1, -2, 2):                      # 한 줄 내려갈 때 옆으로 두 칸까지 움직인다
+            prev = np.full(w, np.inf)
+            if k < 0:
+                prev[-k:] = acc[y - 1, :w + k]
+            elif k > 0:
+                prev[:w - k] = acc[y - 1, k:]
+            else:
+                prev = acc[y - 1].copy()
+            prev += abs(k) * 0.01
+            better = prev < best
+            best[better], arg[better] = prev[better], k
+        acc[y] += best
+        back[y] = arg
+    path = np.zeros(h, int)
+    path[-1] = int(np.argmin(acc[-1]))
+    for y in range(h - 1, 0, -1):
+        path[y - 1] = path[y] + back[y, path[y]]
+    left = np.arange(a.shape[1])[None, :] < (path + c0)[:, None]
+    return a * left, a * ~left
+
+
+@functools.lru_cache(maxsize=None)
+def glyph(kind, ch, px):
+    """글자 하나를 한 변 2*px 인 알파로 그린다. 기준선 왼쪽 끝이 (px/2, 1.4*px) 에 온다.
+    글꼴에 없는 글자는 COMPOSE 에 적힌 대로 부수를 조합한다."""
+    if ch in COMPOSE:
+        (lsrc, l0, l1), (rsrc, r0, r1) = COMPOSE[ch]
+        left = split_glyph(glyph(kind, lsrc, px), l0, l1)[0]
+        right = split_glyph(glyph(kind, rsrc, px), r0, r1)[1]
+        lx, rx = np.where((left > 0.5).any(0))[0], np.where((right > 0.5).any(0))[0]
+        both = np.maximum(left, np.roll(right, int(lx[-1] + 0.03 * px - rx[0]), axis=1))
+        xs = np.where((both > 0.5).any(0))[0]             # 글자 칸의 가운데로 옮긴다
+        return np.roll(both, int(px - (xs[0] + xs[-1]) / 2), axis=1)
+    im = Image.new("L", (2 * px, 2 * px), 0)
+    ImageDraw.Draw(im).text((px // 2, int(px * 1.4)), ch, font=font(kind, px), fill=255, anchor="ls")
+    return np.asarray(im, np.float32) / 255
+
+
+def hanja_alpha(text, kind, px, x, y, align="left", valign="center", stroke=0):
+    """text_alpha 와 같되, 글꼴에 없는 한자가 섞여 있으면 조합한 글자로 그린다."""
+    px = int(px)
+    if not any(ch in COMPOSE for ch in text):
+        return text_alpha(text, font(kind, px), x, y, align, valign, stroke)
+    adv = font(kind, px).getlength("訓")
+    strip = np.zeros((2 * px, int(adv * (len(text) - 1)) + 2 * px), np.float32)
+    for i, ch in enumerate(text):
+        x0 = int(round(adv * i))
+        strip[:, x0:x0 + 2 * px] = np.maximum(strip[:, x0:x0 + 2 * px], glyph(kind, ch, px))
+    if stroke:
+        strip = ndi.maximum_filter(strip, size=2 * stroke + 1)
+    ys, xs = np.where(strip > 0.02)
+    l, r, t, b = xs.min(), xs.max() + 1, ys.min(), ys.max() + 1
+    ox = int(round({"left": x - l, "right": x - r, "center": x - (l + r) / 2}[align]))
+    oy = int(round({"top": y - t, "bottom": y - b, "center": y - (t + b) / 2}[valign]))
+    out = np.zeros((H, W), np.float32)
+    ink = strip[t:b, l:r]
+    out[oy + t:oy + b, ox + l:ox + r] = ink
+    return out, (ox + l, oy + t, ox + r, oy + b)
+
+
 def text_alpha(text, f, x, y, align="left", valign="center", stroke=0):
     """글자를 캔버스 크기 알파로 그린다. 글자의 실제 외곽 상자를 기준으로 맞춘다."""
     im = Image.new("L", (W, H), 0)
@@ -343,11 +409,20 @@ def seal(text, size, seed):
         scale, cells = 0.41, [(0.73, 0.27), (0.73, 0.73), (0.27, 0.27), (0.27, 0.73)]
     else:
         scale, cells = 0.44, [(0.5, 0.27), (0.5, 0.73)]
+    cut = np.zeros((n, n), np.float32)                                # 글꼴에 없어 조합해 만든 글자
     for ch, (fx, fy) in zip(text, cells):
-        f = font("fallback" if ch in MISSING_IN_HANJA_FONT else "small", size * scale)
+        cx, cy = pad + size * fx, pad + size * fy
+        if ch in COMPOSE:
+            g = glyph("small", ch, int(size * scale))
+            ys, xs = np.where(g > 0.02)
+            g = g[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+            y0, x0 = int(round(cy - g.shape[0] / 2)), int(round(cx - g.shape[1] / 2))
+            cut[y0:y0 + g.shape[0], x0:x0 + g.shape[1]] = g
+            continue
+        f = font("small", size * scale)
         l, t, r, b = d.textbbox((0, 0), ch, font=f, anchor="ls")
-        d.text((pad + size * fx - (l + r) / 2, pad + size * fy - (t + b) / 2), ch, font=f, fill=0, anchor="ls")
-    a = np.asarray(im, np.float32) / 255
+        d.text((cx - (l + r) / 2, cy - (t + b) / 2), ch, font=f, fill=0, anchor="ls")
+    a = np.asarray(im, np.float32) / 255 * (1 - cut)
     a = roughen(a, rng, amp=1.3, cell=16)
     worn = noise2d(rng, n, n, 6, octaves=2)                          # 인주가 덜 묻은 자리
     thr = np.quantile(worn, 0.05)
@@ -535,8 +610,8 @@ def make_card(name, label=None):
     # 5. 큰 한자 이름과 낙관
     hx = W - M - 46 * S
     hsize = (138 if len(hanja) <= 2 else 116) * S
-    hanja_a, hbox = text_alpha(hanja, hanja_font(hanja, hsize), hx, M + 36 * S,
-                               align="right", valign="top", stroke=int(0.5 * S))
+    hanja_a, hbox = hanja_alpha(hanja, "hanja", hsize, hx, M + 36 * S,
+                                align="right", valign="top", stroke=int(0.5 * S))
     paint(canvas, roughen(hanja_a, rng, amp=0.7 * S, cell=14 * S), INK)
     seal_size = 66 * S
     paint(canvas, seal(seal_text, seal_size, seed + 30), RED,
