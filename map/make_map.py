@@ -1,78 +1,87 @@
 #!/usr/bin/env python3
-"""후한 13주 세력도(189년 음력 7월)를 PNG 로 만든다.
+"""후한 13주 세력도(189년 음력 7월). 휴대폰 화면에 맞춘 세로 두루마리 석 장을 만든다.
 
-    python3 map/make_map.py        ->  map/out/세력도.png (2400x1600)
-    python3 map/make_map.py 2x     ->  세력도@2x.png (4800x3200, 13MB 쯤) 도 함께
+    python3 map/make_map.py   ->  map/out/세력도 1 지도.png, 세력도 2 낙양.png, 세력도 3 천하.png (폭 1080)
 
-바탕 그림 base.jpg 와 강줄기 rivers.json 은 voisei/Han_Rewritten 의 형세도에서 가져왔다.
-지도 좌표는 그 형세도의 SVG 좌표(1880x1881)를 그대로 쓴다. 경위도에서 구할 때는
-    x = 1034 + 64.7 * (경도 - 112.45),  y = 608 - 76.6 * (위도 - 34.62)      (낙양 기준)
-글꼴은 cards/fonts 에 없으면 내려받는다. 그림은 페이지를 짜서 Chromium 으로 찍는다.
+바탕 그림은 base.webp, 주 경계는 provinces.json (voisei/Han_Rewritten 형세도의 SVG 좌표, 1880x1881).
+경위도에서 좌표를 구할 때는 낙양 기준으로
+    x = 1034 + 64.7 * (경도 - 112.45),  y = 608 - 76.6 * (위도 - 34.62)
+글과 지도는 흰 바탕의 페이지로 짜서 Chromium 으로 찍고, 바랜 종이와 해진 가장자리는 그 뒤에 입힌다.
+글꼴은 cards/fonts 에 없으면 내려받는다.
 """
-import html
 import json
 import os
+import re
 import subprocess
-import sys
 import tempfile
+
+import numpy as np
+from PIL import Image, ImageDraw
+from scipy import ndimage as ndi
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT_DIR = os.path.join(HERE, "out")
 FONT_DIR = os.path.join(HERE, "..", "cards", "fonts")
 FONT_URL = "https://raw.githubusercontent.com/google/fonts/main/ofl/"
 FONTS = {                       # CSS 이름: (파일, 내려받을 폴더, 굵기)
-    "Brush": ("EastSeaDokdo-Regular.ttf", "eastseadokdo/", 400),
+    "Title": ("EastSeaDokdo-Regular.ttf", "eastseadokdo/", 400),
+    "Brush": ("JejuHallasan-Regular.ttf", "jejuhallasan/", 400),
     "Hanja": ("YujiBoku-Regular.ttf", "yujiboku/", 400),
     "Body": ("GowunBatang-Regular.ttf", "gowunbatang/", 400),
     "Body ": ("GowunBatang-Bold.ttf", "gowunbatang/", 700),
 }
-W, H, MAP = 2400, 1600, 1600
+PAGE_W = 528                    # 페이지 폭(CSS px). 2배로 찍고 둘레 12px 을 더해 1080 이 된다
+SCALE, MARGIN = 2, 12
+MAP_W = PAGE_W - 32             # 지도 폭(CSS px)
+SIZE = (1880, 1881)             # 지도 좌표계
+INSET = (640, 255, 1060, 650)   # 중원 확대도가 보여 주는 범위 (x, y, 폭, 높이)
+
+# ── 주 ───────────────────────────────────────────────────────────────────────
+# id: (한글, 한자, 먹빛 0~3, 전도에서의 자리와 큰 글씨 여부, 확대도에서의 자리)
+PROV = {
+    "sarye": ("사례", "司隸", 0, (782, 706, False), (872, 722)),
+    "yeju": ("예주", "豫州", 1, (1226, 752, False), (1200, 752)),
+    "yeonju": ("연주", "兗州", 2, (1268, 548, False), (1296, 512)),
+    "seoju": ("서주", "徐州", 3, (1492, 712, False), (1508, 706)),
+    "cheongju": ("청주", "靑州", 0, (1578, 436, False), (1612, 398)),
+    "giju": ("기주", "冀州", 1, (1240, 384, False), (1346, 346)),
+    "yuju": ("유주", "幽州", 3, (1590, 140, True), (1560, 300)),
+    "byeongju": ("병주", "幷州", 2, (905, 345, True), (868, 330)),
+    "ryangju": ("양주", "涼州", 1, (372, 392, True), None),
+    "ikju": ("익주", "益州", 3, (545, 1030, True), None),
+    "hyeongju": ("형주", "荊州", 2, (940, 1040, True), (900, 856)),
+    "yangju": ("양주", "揚州", 0, (1387, 1052, True), (1622, 792)),
+    "gyoji": ("교지", "交趾", 1, (869, 1490, True), None),
+}
+WASH = (0.0, 0.055, 0.105, 0.155)
 
 # ── 지도 위에 놓는 것들 ────────────────────────────────────────────────────────
-# 종류: 軍 군대를 쥔 장수 / 牧 주목·자사·태수 / 才 재야·차세대 / 賊 반군·도적
-KIND = {"軍": "ink", "牧": "jade", "才": "ochre", "賊": "seal"}
-# (종류, x, y, 이름, 덧말, 글자 놓는 쪽, dx, dy)
-MARKS = [
-    ("軍", 943, 566, "동탁", "하동 · 서량군", "left", 0, -14),
-    ("軍", 1092, 566, "정원", "하내 · 여포", "up", 6, 0),
-    ("軍", 736, 619, "황보숭", "부풍 · 정병 3만", "left", 0, 0),
-    ("軍", 1413, 203, "공손찬", "우북평 · 항로교위", "right", 0, 0),
-    ("牧", 1290, 206, "유우", "계 · 유주목", "left", 0, 0),
-    ("牧", 499, 860, "유언", "면죽 · 익주목", "right", 0, 0),
-    ("牧", 1066, 1101, "손견", "임상 · 장사태수", "right", 0, 0),
-    ("牧", 1416, 609, "도겸", "담 · 서주자사", "right", 0, 0),
-    ("牧", 607, 1649, "사섭", "용편 · 교지태수", "right", 0, 0),
-    ("賊", 506, 527, "한수·마등", "양주 반군", "right", 0, 0),
-    ("才", 1277, 440, "유비", "고당 · 관우·장비", "right", 0, 0),
-    ("才", 1118, 652, "순욱·곽가", "영천", "right", 0, 0),
-    ("才", 1316, 767, "손책·손권", "수춘", "right", 0, 0),
-    ("才", 1325, 850, "주유", "여강 서", "right", 0, 0),
-    ("才", 1423, 537, "제갈량", "낭야", "right", 0, 0),
-    ("才", 1562, 864, "육의", "오", "left", 0, 0),
+# 표지: 軍 군대를 쥔 장수 / 牧 주목·자사·태수 / 賊 반군 / 才 재야·다음 세대
+# (표지, x, y, 이름, 글자 놓는 쪽)
+MARKS_MAIN = [
+    ("牧", 1290, 206, "유우", "left"), ("軍", 1413, 203, "공손찬", "right"),
+    ("賊", 506, 527, "한수·마등", "below"), ("牧", 499, 860, "유언", "right"),
+    ("牧", 1066, 1101, "손견", "right"), ("牧", 607, 1649, "사섭", "right"),
+]
+MARKS_INSET = [
+    ("軍", 943, 566, "동탁", "left"), ("軍", 1092, 566, "정원·여포", "right"), ("軍", 736, 619, "황보숭", "below"),
+    ("牧", 1416, 609, "도겸", "right"), ("才", 1277, 440, "유비", "right"), ("才", 1118, 652, "순욱·곽가", "right"),
+    ("才", 1423, 537, "제갈량", "right"), ("才", 1316, 767, "손책·손권", "right"), ("才", 1325, 850, "주유", "right"),
+    ("才", 1562, 864, "육의", "right"),
 ]
 CAPITAL = (1034, 608)
-# 조정의 손이 닿지 않는 곳: (cx, cy, rx, ry, 기울기, 이름, 글자 x, 글자 y)
+# 도적 떼: (cx, cy, rx, ry, 기울기, 이름, 확대도에서 글자 x, y)
 UNREST = [
-    (966, 443, 50, 64, 0, "백파적", 966, 365),
-    (1128, 386, 44, 100, -10, "흑산적", 1128, 270),
-    (1455, 526, 104, 58, -18, "황건 잔당", 1668, 520),
+    (966, 443, 50, 64, 0, "백파적", 966, 364),
+    (1128, 386, 44, 100, -10, "흑산적", 1190, 318),
+    (1455, 526, 104, 58, -18, "황건 잔당", 1484, 454),
     (506, 527, 120, 78, -24, "", 0, 0),
 ]
-TRIBES = [("선비 鮮卑", 1044, 42), ("오환 烏桓", 1452, 38), ("남흉노", 830, 233), ("강 羌", 266, 634), ("산월 山越", 1348, 1212)]
-RIVER_NAMES = [("황하", 556, 283, "end"), ("장강", 739, 989, "middle"), ("회수", 1212, 833, "middle")]
-PROVINCES = [
-    ("사례", "司隸", 838, 690), ("예주", "豫州", 1228, 728), ("연주", "兗州", 1262, 530), ("서주", "徐州", 1492, 692),
-    ("청주", "靑州", 1572, 424), ("기주", "冀州", 1238, 363), ("유주", "幽州", 1536, 96), ("병주", "幷州", 900, 300),
-    ("양주", "涼州", 372, 380), ("익주", "益州", 545, 1013), ("형주", "荊州", 953, 998), ("양주", "揚州", 1387, 1005),
-    ("교지", "交趾", 869, 1483),
-]
-CITIES = [
-    ("장안", 806, 637, "middle", 0, -14), ("업", 1173, 482, "start", 13, 9), ("완", 1039, 734, "start", 13, 9),
-    ("양양", 1014, 809, "start", 13, 9), ("강릉", 1018, 936, "end", -13, 9), ("성도", 491, 912, "end", -13, 9),
-    ("한중", 681, 729, "middle", 0, 34), ("번우", 1087, 1488, "start", 13, 9), ("양평", 1731, 99, "middle", 0, 34),
-]
+TRIBES = [("선비", 930, 66), ("오환", 1330, 60), ("남흉노", 800, 215), ("강", 236, 660), ("산월", 1380, 1225)]
+RIVERS = [("황하", 548, 300), ("장강", 742, 992)]
+CITIES = [("장안", 806, 637), ("업", 1173, 482), ("완", 1039, 734), ("양양", 1014, 809)]
 
-# ── 오른쪽 설명 ───────────────────────────────────────────────────────────────
+# ── 둘째·셋째 장 ──────────────────────────────────────────────────────────────
 COURT = [
     ("황실", "<b>유변</b> 황제 · <b>하태후</b> 임조 · <b>유협</b> 진류왕"),
     ("외척", "<b>하진</b> 대장군 · <b>하묘</b> 거기장군 · <b>무양군</b> · <b>하씨</b>"),
@@ -83,13 +92,13 @@ COURT = [
     ("그 밖", "<b>초선</b> 왕윤 부중 · <b>아란</b> 장락궁 · <b>사마의</b>*"),
 ]
 COURT_NOTE = "외척과 사족은 환관을 뿌리 뽑으려 하고, 환관은 태후의 비호에 매달린다. 결정은 임조한 태후의 몫이다."
-SECTIONS = [
-    ("軍", "도성 밖의 군대", [
-        ("동탁", "하동", "병주목에 임명되고도 부임하지 않고, 서량군을 쥔 채 낙양을 엿본다. 휘하에 이각 · 곽사 · 화웅, 명마 적토."),
-        ("정원", "하내", "병주군을 거느린 기도위. 주부 여포."),
-        ("황보숭", "부풍", "좌장군. 정병 3만을 거느리고 조정에 충직하다."),
-        ("공손찬", "우북평", "항로교위. 백마의종을 이끌며 유우와 사이가 벌어지고 있다."),
-    ]),
+ARMY = ("軍", "도성 밖의 군대", [
+    ("동탁", "하동", "병주목에 임명되고도 부임하지 않고, 서량군을 쥔 채 낙양을 엿본다. 휘하에 이각 · 곽사 · 화웅, 명마 적토."),
+    ("정원", "하내", "병주군을 거느린 기도위. 주부 여포."),
+    ("황보숭", "부풍", "좌장군. 정병 3만을 거느리고 조정에 충직하다."),
+    ("공손찬", "우북평", "항로교위. 백마의종을 이끌며 유우와 사이가 벌어지고 있다."),
+])
+REALM = [
     ("牧", "지방의 주목과 태수", [
         ("유우", "유주목", "오환을 회유해 북방을 안정시켰다. 종친 가운데 명망이 가장 높다."),
         ("유언", "익주목", "조정의 힘이 약해질수록 익주를 제 땅으로 굳힌다."),
@@ -98,75 +107,230 @@ SECTIONS = [
         ("사섭", "교지태수", "도성에서 가장 먼 남쪽 끝을 다스린다."),
     ]),
     ("賊", "조정의 손을 떠난 곳", [
-        ("양주 涼州", "", "한수 · 마등의 반군. 올봄 진창에서 패한 뒤 내분 중."),
+        ("양주", "涼州", "한수 · 마등의 반군. 올봄 진창에서 패한 뒤 내분 중."),
         ("병주", "", "백파적과 남흉노가 날뛰고, 자사는 싸우다 죽었다."),
         ("기주 서쪽", "", "장연의 흑산적. 조정은 벼슬을 주어 달랜다."),
         ("청주 · 서주", "", "다시 일어난 황건 무리."),
     ]),
     ("才", "재야와 다음 세대", [
         ("유비 · 관우 · 장비", "", "청주 고당 일대의 말단 관리*"),
-        ("순욱 · 곽가", "", "영천. 스물일곱과 스무 살, 아직 출사 전"),
-        ("손책 · 손권 · 주유", "", "수춘과 여강. 열다섯, 여덟, 열다섯 살"),
-        ("제갈량 · 육의", "", "낭야와 오군. 아홉 살, 일곱 살"),
+        ("순욱 · 곽가", "", "영천. 스물일곱과 스무 살, 아직 출사 전."),
+        ("손책 · 손권 · 주유", "", "수춘과 여강. 열다섯, 여덟, 열다섯 살."),
+        ("제갈량 · 육의", "", "낭야와 오군. 아홉 살, 일곱 살."),
     ]),
 ]
-FOOT = "* 소재는 추정. 주 경계는 군국 치소를 바탕으로 개략적으로 그렸다."
+FOOT = "* 소재는 추정"
 
 CSS = """
 :root{
-  /* 미색 화선지에 먹과 인주. 왼쪽은 지도, 오른쪽은 읽는 순서대로 낙양 → 도성 밖 → 지방 → 반란 → 인재. */
-  --paper:#f7ecd8; --card:#fff8ea; --line:#d2c2a0; --ink:#1b1a17; --soft:#5b5243;
-  --seal:#b3261e; --jade:#2a6455; --ochre:#96650f; --river:#4f8098;
-  --brush:"Brush",cursive; --hanja:"Hanja",serif; --body:"Body",serif;
+  /* 흰 바탕에 먹 한 가지와 인주 한 점. 바랜 종이는 찍은 뒤에 입힌다. 한 장에 한 덩어리씩 위에서 아래로 읽는다. */
+  --ink:#131210; --soft:#3d3a35; --faint:#77726a; --seal:#a23a2c;
+  --title:"Title",cursive; --brush:"Brush",serif; --hanja:"Hanja",serif; --body:"Body",serif;
 }
 *{box-sizing:border-box}
-html,body{margin:0;background:var(--paper)}
-.sheet{display:flex;width:2400px;height:1600px;background:var(--paper);color:var(--ink);font-family:var(--body);word-break:keep-all}
-.map{position:relative;flex:none;width:1600px;height:1600px;overflow:hidden}
-.map img{display:block;width:1600px;height:1600px}
-.map svg{position:absolute;inset:0;width:100%;height:100%}
-.map text{font-family:var(--body);paint-order:stroke;stroke:rgba(250,243,226,.94);stroke-linejoin:round}
-.river{fill:none;stroke:var(--river);stroke-opacity:.8;stroke-linecap:round;stroke-linejoin:round}
-.river-t{font-size:26px;fill:#3f6c83;stroke-width:6px;letter-spacing:.2em}
-.prov{font-size:50px;font-weight:700;fill:rgba(27,26,23,.46);text-anchor:middle;letter-spacing:.16em;stroke-width:9px;stroke:rgba(250,243,226,.6)}
-.map .prov-h{font-family:var(--hanja);font-size:26px;fill:rgba(27,26,23,.40);text-anchor:middle;letter-spacing:.28em;stroke-width:6px;stroke:rgba(250,243,226,.6)}
-.tribe{font-size:28px;fill:rgba(27,26,23,.6);text-anchor:middle;letter-spacing:.22em;stroke-width:7px}
-.city{fill:var(--card);stroke:var(--ink);stroke-width:2.4}
-.city-t{font-size:24px;fill:rgba(27,26,23,.74);stroke-width:6px}
-.unrest{fill:url(#hatch);stroke:var(--seal);stroke-width:2.4;stroke-dasharray:9 7;stroke-opacity:.85}
-.unrest-t{font-size:29px;font-weight:700;fill:var(--seal);text-anchor:middle;stroke-width:8px}
-.badge rect{stroke:var(--card);stroke-width:3}
-.map .badge text{font-family:var(--hanja);font-size:25px;fill:var(--card);text-anchor:middle;stroke:none}
-.ink rect{fill:var(--ink)} .jade rect{fill:var(--jade)} .ochre rect{fill:var(--ochre)} .seal rect{fill:var(--seal)}
-.name{font-size:35px;font-weight:700;fill:var(--ink);stroke-width:9px}
-.sub{font-size:22px;fill:var(--soft);stroke-width:6px}
-.cap-ring{fill:none;stroke:var(--seal);stroke-width:3}
-.cap rect{fill:var(--seal);stroke:var(--card);stroke-width:4}
-.map .cap text.h{font-family:var(--hanja);font-size:38px;fill:var(--card);text-anchor:middle;stroke:none}
-.cap-t{font-size:46px;font-weight:700;fill:var(--ink);text-anchor:middle;stroke-width:11px}
-
-.panel{flex:1;display:flex;flex-direction:column;gap:22px;padding:44px 46px 34px 42px;border-left:1px solid var(--line)}
-.head{display:flex;align-items:center;gap:20px}
-.stamp{flex:none;width:86px;height:86px;border-radius:9px;background:var(--seal);color:var(--card);font-family:var(--hanja);font-size:58px;line-height:86px;text-align:center}
-.head h1{margin:0;font-family:var(--brush);font-weight:400;font-size:88px;line-height:.9}
-.head p{margin:8px 0 0;font-size:21px;color:var(--soft)}
-.head p b{color:var(--ink)}
-.court{background:var(--card);border:1px solid var(--line);padding:20px 24px 18px}
-h2{display:flex;align-items:center;gap:12px;margin:0 0 12px;font-size:27px;line-height:1.1}
-h2 i{flex:none;width:36px;height:36px;border-radius:6px;color:var(--card);font:400 25px/36px var(--hanja);text-align:center}
-h2 .rule{flex:1;height:1px;background:var(--line)}
-i.seal{background:var(--seal)} i.ink{background:var(--ink)} i.jade{background:var(--jade)} i.ochre{background:var(--ochre)}
-dl{display:grid;grid-template-columns:auto 1fr;gap:7px 16px;margin:0;font-size:20.5px;line-height:1.45}
-dt{color:var(--seal);font-weight:700;white-space:nowrap}
+html,body{margin:0;background:#fff}
+.sheet{width:528px;padding:34px 16px 30px;color:var(--ink);font-family:var(--body);word-break:keep-all}
+.head{display:flex;align-items:center;gap:14px;padding:0 10px 14px}
+.stamp{flex:none;width:62px;height:62px;border-radius:7px;background:var(--seal);color:#fff;font:400 42px/62px var(--hanja);text-align:center;filter:url(#rough)}
+.head small{display:block;font:400 15px/1 var(--hanja);letter-spacing:.34em;color:var(--soft)}
+.head h1{margin:2px 0 0;font:400 66px/.86 var(--title);white-space:nowrap}
+.when{margin:0;padding:9px 10px 0;border-top:4px double var(--ink);font-size:17.5px;color:var(--soft)}
+.when b{color:var(--ink)}
+.run{display:flex;align-items:baseline;justify-content:space-between;padding:0 10px 10px;border-bottom:4px double var(--ink);font:400 17px/1 var(--hanja);letter-spacing:.3em}
+.run span{font:400 16px/1 var(--body);letter-spacing:0;color:var(--soft)}
+h2{display:flex;align-items:center;gap:10px;margin:26px 10px 12px;font:400 31px/1 var(--brush)}
+h2 em{font:400 17px/1 var(--hanja);letter-spacing:.2em;color:var(--faint)}
+h2 .rule{flex:1;height:3px;background:var(--ink);border-radius:2px;filter:url(#rough)}
+.bd{flex:none;display:inline-block;width:34px;height:34px;font:400 24px/31px var(--hanja);text-align:center;border:2.5px solid var(--ink);filter:url(#rough)}
+.bd.k軍,.bd.k賊{background:var(--ink);color:#fff}
+.bd.k牧,.bd.k才{background:#fff;color:var(--ink)}
+.bd.k賊,.bd.k才{border-radius:50%}
+.bd.k軍,.bd.k牧{border-radius:5px}
+.bd.k京{background:var(--seal);border-color:var(--seal);color:#fff;border-radius:6px}
+.map{display:block;width:100%;border:2.5px solid var(--ink)}
+.map text{paint-order:stroke;stroke:#fff;stroke-linejoin:round}
+.pv{font-family:var(--brush);fill:var(--ink)}
+.pv.dim{fill:#5d5952}
+.ph{font-family:var(--hanja);fill:var(--faint)}
+.nm{font-family:var(--brush);fill:var(--ink)}
+.tr{font-family:var(--body);font-weight:700;fill:var(--faint)}
+.un{font-family:var(--brush);fill:var(--ink)}
+.bh{font-family:var(--hanja);stroke:none!important}
+.legend{display:flex;flex-wrap:wrap;gap:8px 16px;margin:14px 10px 0;font-size:17.5px;align-items:center}
+.legend span{display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
+.legend .bd{width:26px;height:26px;font-size:18px;line-height:22px;border-width:2px}
+.legend svg{width:30px;height:24px}
+.cap{margin:10px 10px 0;font-size:16.5px;color:var(--soft)}
+dl{display:grid;grid-template-columns:auto 1fr;gap:11px 16px;margin:0 10px;font-size:19.5px;line-height:1.5}
+dt{font:400 23px/1.3 var(--brush);white-space:nowrap}
 dd{margin:0;color:var(--soft)}
 dd b{color:var(--ink)}
-.court p{margin:13px 0 0;padding-top:12px;border-top:1px solid var(--line);font-size:19.5px;line-height:1.55;color:var(--ink)}
-.rows{display:grid;grid-template-columns:auto 1fr;gap:7px 18px;font-size:20.5px;line-height:1.5}
-.rows .who{font-weight:700;white-space:nowrap}
-.rows .who span{margin-left:8px;font-weight:400;font-size:17px;color:var(--seal)}
-.rows .what{color:var(--soft)}
-.foot{margin:auto 0 0;font-size:16.5px;color:var(--soft)}
+.note{margin:16px 10px 0;padding:13px 16px;border:2px solid var(--ink);font-size:19px;line-height:1.55}
+.rows{display:flex;flex-direction:column;gap:14px;margin:0 10px}
+.who{font:400 24px/1.2 var(--brush)}
+.who span{margin-left:10px;font:700 16.5px/1 var(--body);color:var(--faint)}
+.who span.h{font:400 18px/1 var(--hanja)}
+.rows p{margin:4px 0 0;font-size:19px;line-height:1.5;color:var(--soft)}
+.foot{display:flex;justify-content:space-between;margin:26px 10px 0;padding-top:10px;border-top:1.5px solid var(--ink);font-size:15.5px;color:var(--faint)}
+.foot b{font:400 16px/1 var(--hanja);letter-spacing:.2em}
 """
+DEFS = ('<svg width="0" height="0" style="position:absolute"><defs>'
+        '<filter id="rough" x="-5%" y="-30%" width="110%" height="160%"><feTurbulence type="fractalNoise" baseFrequency=".09" numOctaves="2" seed="4"/>'
+        '<feDisplacementMap in="SourceGraphic" scale="2.6"/></filter></defs></svg>')
+
+
+# ── 바탕 지도 ────────────────────────────────────────────────────────────────
+def smooth(rng, h, w, cell):
+    """한 칸이 cell 픽셀쯤 되는 부드러운 얼룩 (0~1)."""
+    small = (rng.random((h // cell + 3, w // cell + 3)) * 255).astype(np.uint8)
+    big = Image.fromarray(small).resize((w + 2 * cell, h + 2 * cell), Image.BICUBIC)
+    return np.asarray(big, np.float32)[cell:cell + h, cell:cell + w] / 255
+
+
+def province_labels():
+    """주마다 번호를 매긴 그림. 따로 그려 벌어진 틈은 가까운 주로 메운다."""
+    data = json.load(open(os.path.join(HERE, "provinces.json"), encoding="utf-8"))
+    im = Image.new("L", SIZE, 0)
+    draw = ImageDraw.Draw(im)
+    for i, key in enumerate(PROV, 1):
+        for d in data[key]["d"]:
+            for sub in d.split("M")[1:]:
+                pts = [tuple(map(float, p.split(","))) for p in re.findall(r"[-\d.]+,[-\d.]+", sub)]
+                draw.polygon(pts, fill=i)
+    lab = np.asarray(im).copy()
+    gap = ndi.binary_closing(lab > 0, iterations=7) & (lab == 0)
+    idx = ndi.distance_transform_edt(lab == 0, return_distances=False, return_indices=True)
+    lab[gap] = lab[idx[0][gap], idx[1][gap]]
+    return lab
+
+
+def ground(path):
+    """먹 그림에 주마다 다른 농담의 담묵과 경계선을 올린 바탕."""
+    rng = np.random.default_rng(7)
+    w, h = SIZE
+    g = np.asarray(Image.open(os.path.join(HERE, "base.webp")).convert("L").resize(SIZE, Image.LANCZOS), np.float32) / 255
+    g = np.clip((g - 0.10) / 0.83, 0, 1) ** 1.2
+    lab = province_labels()
+    tone = np.array([0.0] + [WASH[p[2]] for p in PROV.values()], np.float32)[lab]
+    tone = ndi.gaussian_filter(tone, 2.5) * (0.72 + 0.56 * smooth(rng, h, w, 90))
+    edge = np.zeros(lab.shape, bool)
+    for a, b in ((lab[:, 1:], lab[:, :-1]), (lab[1:], lab[:-1])):
+        diff = (a != b) & (a > 0) & (b > 0)
+        edge[:diff.shape[0], :diff.shape[1]] |= diff
+    line = ndi.gaussian_filter(edge.astype(np.float32), 2.6)
+    line = np.clip((line / line.max() - 0.16 - 0.14 * smooth(rng, h, w, 14)) / 0.14, 0, 1)
+    line *= 0.62 + 0.3 * smooth(rng, h, w, 40)
+    out = g * (1 - tone) * (1 - 0.74 * line)
+    Image.fromarray((out * 255).astype(np.uint8)).save(path)
+
+
+# ── 지도 ─────────────────────────────────────────────────────────────────────
+def text(cls, x, y, s, size, anchor="middle", halo=0.26):
+    return (f'<text class="{cls}" x="{x:.0f}" y="{y:.0f}" font-size="{size:.1f}" text-anchor="{anchor}" '
+            f'stroke-width="{size * halo:.1f}">{s}</text>')
+
+
+def badge(kind, x, y, s):
+    """한 글자 표지. 軍·牧 은 네모, 賊·才 는 동그라미. 軍·賊 은 먹으로 채운다."""
+    r, sw = s / 2, s * 0.09
+    fill, fg = ("#131210", "#fff") if kind in "軍賊" else ("#a23a2c", "#fff") if kind == "京" else ("#fff", "#131210")
+    edge = "#a23a2c" if kind == "京" else "#131210"
+    if kind in "賊才":
+        shape = (f'<circle r="{r + sw * 1.6:.1f}" fill="#fff"/><circle r="{r:.1f}" fill="{fill}" stroke="{edge}" stroke-width="{sw:.1f}"/>')
+    else:
+        shape = (f'<rect x="{-r - sw * 1.6:.1f}" y="{-r - sw * 1.6:.1f}" width="{s + sw * 3.2:.1f}" height="{s + sw * 3.2:.1f}" rx="{s * .2:.1f}" fill="#fff"/>'
+                 f'<rect x="{-r:.1f}" y="{-r:.1f}" width="{s:.1f}" height="{s:.1f}" rx="{s * .16:.1f}" fill="{fill}" stroke="{edge}" stroke-width="{sw:.1f}"/>')
+    fs = s * 0.74
+    return (f'<g transform="translate({x},{y})">{shape}<text class="bh" fill="{fg}" font-size="{fs:.1f}" y="{fs * .35:.1f}" '
+            f'text-anchor="middle">{kind}</text></g>')
+
+
+def mark(kind, x, y, name, side, s, size):
+    gap = s * 0.72
+    if side == "right":
+        t = text("nm", x + gap, y + size * 0.36, name, size, "start")
+    elif side == "left":
+        t = text("nm", x - gap, y + size * 0.36, name, size, "end")
+    else:
+        t = text("nm", x, y + s / 2 + size * 1.02, name, size)
+    return badge(kind, x, y, s) + t
+
+
+def map_svg(src, inset):
+    vx, vy, vw, vh = INSET if inset else (0, 0) + SIZE
+    u = vw / MAP_W                                  # CSS px 하나가 지도 좌표로 몇인가
+    s = [f'<svg class="map" viewBox="{vx} {vy} {vw} {vh}" xmlns="http://www.w3.org/2000/svg">',
+         f'<defs><pattern id="hatch{int(inset)}" width="{4.4 * u:.1f}" height="{4.4 * u:.1f}" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">'
+         f'<rect width="{1.5 * u:.1f}" height="{4.4 * u:.1f}" fill="#131210" fill-opacity=".5"/></pattern></defs>',
+         f'<image href="file://{src}" width="{SIZE[0]}" height="{SIZE[1]}"/>']
+    for cx, cy, rx, ry, rot, *_ in UNREST:
+        s.append(f'<ellipse cx="{cx}" cy="{cy}" rx="{rx}" ry="{ry}" transform="rotate({rot} {cx} {cy})" fill="url(#hatch{int(inset)})" '
+                 f'stroke="#131210" stroke-width="{1.5 * u:.1f}" stroke-dasharray="{5 * u:.1f} {3.5 * u:.1f}"/>')
+    for name, hanja, _, main, zoom in PROV.values():
+        if inset and zoom:
+            s.append(text("pv dim", zoom[0], zoom[1], name, 23 * u) + text("ph", zoom[0], zoom[1] + 17 * u, hanja, 14 * u, halo=0.3))
+        elif not inset:
+            x, y, big = main
+            s.append(text("pv", x, y, name, (27 if big else 19.5) * u))
+            if big:
+                s.append(text("ph", x, y + 17 * u, hanja, 14.5 * u, halo=0.3))
+    cx, cy = CAPITAL
+    if inset:
+        s += [f'<circle cx="{x}" cy="{y}" r="{3.2 * u:.1f}" fill="#fff" stroke="#131210" stroke-width="{1.5 * u:.1f}"/>'
+              + text("tr", x + 7 * u, y + 5.5 * u, n, 15.5 * u, "start") for n, x, y in CITIES]
+        s += [text("un", tx, ty, n, 17 * u) for *_, n, tx, ty in UNREST if n]
+        s += [mark(k, x, y, n, side, 19 * u, 19 * u) for k, x, y, n, side in MARKS_INSET]
+        s.append(badge("京", cx, cy, 25 * u) + text("nm", cx, cy + 35 * u, "낙양", 23 * u))
+    else:
+        s += [text("tr", x, y, n, 15.5 * u) for n, x, y in TRIBES + RIVERS]
+        ix, iy, iw, ih = INSET
+        s.append(f'<rect x="{ix}" y="{iy}" width="{iw}" height="{ih}" fill="none" stroke="#fff" stroke-width="{4.6 * u:.1f}"/>'
+                 f'<rect x="{ix}" y="{iy}" width="{iw}" height="{ih}" fill="none" stroke="#131210" stroke-width="{2 * u:.1f}" '
+                 f'stroke-dasharray="{7 * u:.1f} {4 * u:.1f}"/>'
+                 + text("nm", ix + iw - 5 * u, iy + ih - 8 * u, "중원 ▼", 16.5 * u, "end"))
+        s += [mark(k, x, y, n, side, 17.5 * u, 18.5 * u) for k, x, y, n, side in MARKS_MAIN]
+        s.append(badge("京", cx, cy, 19 * u) + text("nm", cx, cy + 27 * u, "낙양", 19 * u))
+    return "".join(s) + "</svg>"
+
+
+# ── 석 장 ────────────────────────────────────────────────────────────────────
+def h2(kind, title, hanja=""):
+    em = f"<em>{hanja}</em>" if hanja else ""
+    return f'<h2><i class="bd k{kind}">{kind}</i>{title}{em}<span class="rule"></span></h2>'
+
+
+def rows(kind, title, items):
+    out = [h2(kind, title), '<div class="rows">']
+    for who, where, what in items:
+        cls = ' class="h"' if re.match(r"[\u4e00-\u9fff]", where) else ""
+        tag = f"<span{cls}>{where}</span>" if where else ""
+        out.append(f'<div><div class="who">{who}{tag}</div><p>{what}</p></div>')
+    return "".join(out) + "</div>"
+
+
+def foot(n, note=""):
+    return f'<div class="foot"><span>{note}</span><b>{"一二三"[n - 1]} / 三</b></div>'
+
+
+def run(title):
+    return f'<div class="run">後漢十三州勢力圖<span>{title}</span></div>'
+
+
+def sheets(src):
+    legend = "".join(f'<span><i class="bd k{k}">{k}</i>{t}</span>' for k, t in
+                     (("京", "도성"), ("軍", "군대"), ("牧", "주목·태수"), ("賊", "반군"), ("才", "재야·인재")))
+    legend += ('<span><svg viewBox="0 0 30 24"><defs><pattern id="lh" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">'
+               '<rect width="1.7" height="5" fill="#131210" fill-opacity=".5"/></pattern></defs><ellipse cx="15" cy="12" rx="13" ry="10" fill="url(#lh)" '
+               'stroke="#131210" stroke-width="1.5" stroke-dasharray="4 3"/></svg>도적 떼</span>')
+    one = ('<header class="head"><span class="stamp">漢</span><div><small>後漢十三州勢力圖</small><h1>후한 13주 세력도</h1></div></header>'
+           '<p class="when"><b>189년 음력 7월</b> · 하진이 지방 군벌을 부르기 직전</p>'
+           + h2("京", "천하 13주", "天下") + map_svg(src, False) + f'<div class="legend">{legend}</div>'
+           + h2("京", "중원 확대", "中原") + map_svg(src, True)
+           + '<p class="cap">낙양을 둘러싼 군대와, 아직 세상에 나오지 않은 인재들.</p>' + foot(1))
+    two = (run("189년 음력 7월") + h2("京", "낙양 정국", "洛陽") + "<dl>" + "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in COURT) + "</dl>"
+           + f'<p class="note">{COURT_NOTE}</p>' + rows(*ARMY) + foot(2, FOOT))
+    three = run("189년 음력 7월") + "".join(rows(*sec) for sec in REALM) + foot(3, FOOT)
+    return [("세력도 1 지도", one), ("세력도 2 낙양", two), ("세력도 3 천하", three)]
 
 
 def font_faces():
@@ -180,93 +344,85 @@ def font_faces():
     return "\n".join(out)
 
 
-def label(x, y, name, sub, side, dx, dy):
-    """표지 옆에 이름과 덧말을 두 줄로 놓는다."""
-    if side == "up":
-        return (f'<text class="name" text-anchor="middle" x="{x + dx}" y="{y - 52 + dy}">{name}</text>'
-                f'<text class="sub" text-anchor="middle" x="{x + dx}" y="{y - 26 + dy}">{sub}</text>')
-    anchor, tx = ("start", x + 26 + dx) if side == "right" else ("end", x - 26 + dx)
-    return (f'<text class="name" text-anchor="{anchor}" x="{tx}" y="{y + 4 + dy}">{name}</text>'
-            f'<text class="sub" text-anchor="{anchor}" x="{tx}" y="{y + 31 + dy}">{sub}</text>')
-
-
-def badge(kind, x, y):
-    return (f'<g class="badge {KIND[kind]}" transform="translate({x},{y})"><rect x="-17" y="-17" width="34" height="34" rx="6"/>'
-            f'<text y="9">{kind}</text></g>')
-
-
-def map_svg():
-    rivers = json.load(open(os.path.join(HERE, "rivers.json"), encoding="utf-8"))
-    s = ['<svg viewBox="0 0 1880 1881" xmlns="http://www.w3.org/2000/svg">',
-         '<defs><pattern id="hatch" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">'
-         '<rect width="3" height="10" fill="#b3261e" fill-opacity=".42"/></pattern></defs>']
-    s += [f'<path class="river" style="stroke-width:{r["w"]}" d="{r["d"]}"/>' for r in rivers]
-    s += [f'<text class="prov" x="{x}" y="{y}">{n}</text><text class="prov-h" x="{x}" y="{y + 34}">{h}</text>' for n, h, x, y in PROVINCES]
-    for cx, cy, rx, ry, rot, name, tx, ty in UNREST:
-        s.append(f'<ellipse class="unrest" cx="{cx}" cy="{cy}" rx="{rx}" ry="{ry}" transform="rotate({rot} {cx} {cy})"/>')
-    s += [f'<text class="river-t" text-anchor="{a}" x="{x}" y="{y}">{n}</text>' for n, x, y, a in RIVER_NAMES]
-    s += [f'<text class="tribe" x="{x}" y="{y}">{n}</text>' for n, x, y in TRIBES]
-    for n, x, y, a, dx, dy in CITIES:
-        s.append(f'<circle class="city" cx="{x}" cy="{y}" r="5.5"/><text class="city-t" text-anchor="{a}" x="{x + dx}" y="{y + dy}">{n}</text>')
-    s += [f'<text class="unrest-t" x="{tx}" y="{ty}">{name}</text>' for *_, name, tx, ty in UNREST if name]
-    cx, cy = CAPITAL
-    s.append(f'<circle class="cap-ring" cx="{cx}" cy="{cy}" r="40"/><g class="cap" transform="translate({cx},{cy})">'
-             f'<rect x="-25" y="-25" width="50" height="50" rx="8"/><text class="h" y="13">京</text></g>'
-             f'<text class="cap-t" x="{cx}" y="{cy + 88}">낙양</text>')
-    for kind, x, y, name, sub, side, dx, dy in MARKS:
-        s.append(badge(kind, x, y) + label(x, y, name, sub, side, dx, dy))
-    return "".join(s) + "</svg>"
-
-
-def panel():
-    p = ['<aside class="panel">',
-         '<header class="head"><span class="stamp">漢</span><div><h1>후한 13주 세력도</h1>'
-         '<p><b>189년 음력 7월</b> · 하진이 지방 군벌을 부르기 직전</p></div></header>',
-         '<section class="court"><h2><i class="seal">京</i>낙양 정국<span class="rule"></span></h2><dl>']
-    p += [f"<dt>{k}</dt><dd>{v}</dd>" for k, v in COURT]
-    p.append(f"</dl><p>{html.escape(COURT_NOTE)}</p></section>")
-    for kind, title, rows in SECTIONS:
-        p.append(f'<section><h2><i class="{KIND[kind]}">{kind}</i>{title}<span class="rule"></span></h2><div class="rows">')
-        for who, where, what in rows:
-            tag = f"<span>{where}</span>" if where else ""
-            p.append(f'<div class="who">{who}{tag}</div><div class="what">{what}</div>')
-        p.append("</div></section>")
-    p.append(f'<p class="foot">{FOOT}</p></aside>')
-    return "".join(p)
-
-
-def page():
-    base = "file://" + os.path.join(HERE, "base.jpg")
-    return (f'<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>후한 13주 세력도</title>'
-            f"<style>{font_faces()}{CSS}</style></head><body><div class=\"sheet\">"
-            f'<div class="map"><img src="{base}" alt="">{map_svg()}</div>{panel()}</div></body></html>')
-
-
 SHOOT = """
 const {chromium} = require('playwright');
 (async () => {
-  const [src, out, scale] = process.argv.slice(1);
+  const [src, out] = process.argv.slice(1);
   const browser = await chromium.launch();
-  const p = await browser.newPage({viewport: {width: %d, height: %d}, deviceScaleFactor: Number(scale)});
+  const p = await browser.newPage({viewport: {width: %d, height: 900}, deviceScaleFactor: %d});
   await p.goto('file://' + src);
   await p.evaluate(() => document.fonts.ready);
-  const over = await p.evaluate(() => {
-    const el = document.querySelector('.panel');
-    return el.scrollHeight - el.clientHeight;
-  });
-  if (over > 0) console.log('설명이 ' + over + 'px 넘친다');
-  await p.screenshot({path: out, clip: {x: 0, y: 0, width: %d, height: %d}});
+  await p.locator('.sheet').screenshot({path: out});
   await browser.close();
 })();
-""" % (W, H, W, H)
+""" % (PAGE_W, SCALE)
+
+
+# ── 바랜 종이 ────────────────────────────────────────────────────────────────
+def age(page, seed):
+    """흰 바탕에 찍은 페이지를 바랜 종이에 옮기고, 먹을 바래게 하고, 가장자리를 해지게 한다."""
+    rng = np.random.default_rng(seed)
+    ink = 1 - np.asarray(page.convert("RGB"), np.float32) / 255
+    h, w = ink.shape[:2]
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    d = np.minimum(np.minimum(xx, w - 1 - xx), np.minimum(yy, h - 1 - yy))
+    mid = smooth(rng, h, w, 70)
+
+    shade = 1 + 0.07 * (smooth(rng, h, w, 300) - 0.5) + 0.05 * (mid - 0.5) + 0.03 * (smooth(rng, h, w, 9) - 0.5)
+    shade += rng.normal(0, 0.011, (h, w)).astype(np.float32)
+    fiber = np.asarray(Image.fromarray((rng.random((h, w // 8 + 1)) * 255).astype(np.uint8)).resize((w, h), Image.BILINEAR), np.float32) / 255
+    shade += 0.022 * (fiber - 0.5)
+    shade -= (0.17 * np.exp(-d / 42) + 0.07 * np.exp(-d / 170)) * (0.55 + 0.9 * mid)
+    pool = smooth(rng, h, w, 230)                                   # 물 먹은 자국: 안쪽은 옅게, 테두리는 짙게
+    stain = 0.03 * np.clip((pool - 0.63) / 0.05, 0, 1) + 0.045 * np.exp(-((pool - 0.63) / 0.011) ** 2)
+    fox = ndi.gaussian_filter((rng.random((h, w)) > 0.99988).astype(np.float32), 4.5)
+    fox = np.clip(fox / (fox.max() + 1e-6), 0, 1) ** 0.7 * 0.11       # 곰팡이 점
+    crease = np.zeros((h, w), np.float32)                             # 말았다 편 자리의 가로 주름
+    y = int(rng.uniform(180, 320))
+    while y < h - 120:
+        wob = y + 5 * (smooth(rng, 1, w, 160)[0] - 0.5)
+        crease += np.exp(-((yy - wob) / 1.3) ** 2) * (0.4 + 0.6 * smooth(rng, 1, w, 60)[0])
+        crease -= 0.5 * np.exp(-((yy - wob - 3) / 1.6) ** 2)
+        y += int(rng.uniform(300, 420))
+    shade -= 0.075 * crease
+    paper = np.array([0.890, 0.866, 0.812], np.float32) * shade[..., None]
+    paper *= 1 - (stain + fox)[..., None] * np.array([0.75, 1.0, 1.5], np.float32)
+
+    wear = 0.6 * smooth(rng, h, w, 46) + 0.4 * smooth(rng, h, w, 8)   # 먹이 닳은 자리
+    keep = 0.93 - 0.15 * np.clip((wear - 0.5) / 0.2, 0, 1) - 0.25 * np.clip(crease, 0, 1)
+    keep *= 1 - 0.5 * ndi.gaussian_filter((rng.random((h, w)) > 0.993).astype(np.float32), 0.7)
+    rgb = paper * (1 - ink * keep[..., None] * 0.9)
+
+    bite = 0.55 * smooth(rng, h, w, 46) + 0.3 * smooth(rng, h, w, 14) + 0.15 * smooth(rng, h, w, 5)
+    lim = 2 + 17 * np.clip((bite - 0.34) / 0.36, 0, 1) ** 1.6         # 가장자리에서 뜯겨 나간 깊이
+    for _ in range(h // 260):                                       # 군데군데 크게 찢긴 자리
+        side, t, r = rng.integers(4), rng.uniform(0.06, 0.94), rng.uniform(13, 27)
+        cx, cy = ((0, t * h), (w - 1, t * h), (t * w, 0), (t * w, h - 1))[side]
+        lim = np.maximum(lim, (r * (0.75 + 0.5 * bite) - np.hypot(xx - cx, yy - cy)) + d)
+    alpha = np.clip((d - lim) / 1.4 + 0.5, 0, 1)
+    rgb *= (1 - 0.16 * np.exp(-np.clip(d - lim, 0, None) / 3.5))[..., None]
+
+    a = np.pad(alpha, MARGIN)
+    shadow = 0.36 * ndi.gaussian_filter(np.roll(a, 5, axis=0), 6)
+    total = a + (1 - a) * shadow
+    out = np.pad(rgb, ((MARGIN, MARGIN), (MARGIN, MARGIN), (0, 0))) * a[..., None] + 0.07 * ((1 - a) * shadow)[..., None]
+    out = np.where(total[..., None] > 0, out / np.maximum(total, 1e-4)[..., None], 0.07)
+    rgba = np.dstack([np.clip(out, 0, 1), total])
+    return Image.fromarray((rgba * 255 + 0.5).astype(np.uint8), "RGBA")
 
 
 if __name__ == "__main__":
     os.makedirs(OUT_DIR, exist_ok=True)
+    faces = font_faces()
     with tempfile.TemporaryDirectory() as tmp:
-        src = os.path.join(tmp, "map.html")
-        open(src, "w", encoding="utf-8").write(page())
-        for scale, name in ((1, "세력도.png"), (2, "세력도@2x.png"))[:2 if "2x" in sys.argv[1:] else 1]:
-            out = os.path.join(OUT_DIR, name)
-            subprocess.run(["node", "-e", SHOOT, src, out, str(scale)], check=True)
-            print(out)
+        src = os.path.join(tmp, "ground.png")
+        ground(src)
+        for i, (name, body) in enumerate(sheets(src)):
+            page, shot = os.path.join(tmp, f"{i}.html"), os.path.join(tmp, f"{i}.png")
+            open(page, "w", encoding="utf-8").write(
+                f'<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>{name}</title><style>{faces}{CSS}</style></head>'
+                f'<body>{DEFS}<div class="sheet">{body}</div></body></html>')
+            subprocess.run(["node", "-e", SHOOT, page, shot], check=True)
+            out = os.path.join(OUT_DIR, name + ".png")
+            age(Image.open(shot), 11 + i).save(out)
+            print(out, Image.open(out).size)
