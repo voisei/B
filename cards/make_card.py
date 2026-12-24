@@ -60,7 +60,11 @@ COMPOSE = {
 INSET = {
     "內": ("同", "入", "内", 0.76, 0.66, 0.76),            # 冂 + 入  (글꼴에는 약자 内 만 있다)
 }
-MADE = set(COMPOSE) | set(INSET)
+# 아랫부분만 다른 글자: (몸통 글자, 다리를 빌릴 글자, 몸통을 세로로 누르는 비율)
+GRAFT = {
+    "吳": ("呉", "天", 0.90),   # 긴 가로획 아래의 八 을 天 의 다리로 (오광. 글꼴에는 약자 呉 만 있다)
+}
+MADE = set(COMPOSE) | set(INSET) | set(GRAFT)
 
 S = 2                      # 내부 작업 배율
 W, H = 1536 * S, 512 * S   # 작업 캔버스
@@ -129,6 +133,7 @@ CARDS = {
     "육의": ("陸議", "오군 육씨", "陸議之印", "在野"),
     "적토마": ("赤兔馬", "천리마", "馬中赤兔", "名馬"),
     "민공": ("閔貢", "하남중부연", "閔貢之印", "朝廷"),
+    "오광": ("吳匡", "대장군 부곡장", "吳匡之印", "朝廷"),
     "초선": ("貂蟬", "왕윤의 양녀", "閉月", "佳人"),
 }
 
@@ -155,6 +160,7 @@ PLACE = {
     "적토마": dict(scale=0.55, head_x=470),   # 정사각 그림. 갸웃한 얼굴을 가운데로
     "하진": dict(scale=0.80),          # 정사각 그림. 붉은 깃까지 보이게
     "민공": dict(scale=0.50),          # 정사각 그림. 칼자루에 얹은 손까지
+    "오광": dict(scale=0.55),          # 정사각 그림. 팔짱 낀 팔까지
     "하묘": dict(scale=0.62),          # 옥 목걸이까지 보이게 조금 줄인다
     "무양군": dict(scale=0.58),        # 얼굴이 크게 잡힌 그림이라 줄인다. 옥 목걸이까지 보이게
     "하씨": dict(scale=0.52),          # 얼굴이 크게 잡힌 그림이라 줄인다. 목걸이 꽃 장식까지 보이게
@@ -414,10 +420,61 @@ def split_glyph(a, lo, hi):
     return a * left, a * ~left
 
 
+def ink_box(a):
+    ys, xs = np.where(a > 0.3)
+    return xs.min(), xs.max() + 1, ys.min(), ys.max() + 1
+
+
+def wide_bars(a, frac):
+    """잉크가 글자 너비의 frac 이상 이어지는 가로획들의 (윗줄, 아랫줄 다음)."""
+    x0, x1, y0, y1 = ink_box(a)
+    on = np.zeros(a.shape[0], bool)
+    for y in range(y0, y1):
+        lab, n = ndi.label(a[y, x0:x1] > 0.5)
+        on[y] = n > 0 and np.bincount(lab[lab > 0]).max() >= frac * (x1 - x0)
+    lab, n = ndi.label(on)
+    return [(np.where(lab == i)[0][0], np.where(lab == i)[0][-1] + 1) for i in range(1, n + 1)]
+
+
+def stretch(a, w, h):
+    im = Image.fromarray((a * 255).astype(np.uint8)).resize((int(w), int(h)), Image.LANCZOS)
+    return np.asarray(im, np.float32) / 255
+
+
+def graft(body, donor, squeeze, px):
+    """body 의 맨 아래 긴 가로획 밑을 지우고, donor 의 맨 아래 가로획 밑(다리)을 그 자리에 붙인다."""
+    x0, x1, y0, y1 = ink_box(body)
+    bar = wide_bars(body, 0.80)[-1][1]
+    rows = np.arange(body.shape[0])[:, None]
+    keep, low = body.copy(), (body > 0.3) & (rows >= bar)
+    lab, n = ndi.label(low)
+    for i in range(1, n + 1):                             # 가로획의 처진 끝은 남기고 긴 획만 지운다
+        if np.where(lab == i)[0].max() >= bar + 0.35 * (y1 - bar):
+            keep[ndi.binary_dilation(lab == i, iterations=2) & (rows >= bar)] = 0
+    end = np.where((keep > 0.3).any(1))[0].max() + 1
+    top = stretch(keep[y0:end, x0:x1], x1 - x0, round((end - y0) * squeeze))
+    out = np.zeros_like(body)
+    out[y0:y0 + top.shape[0], x0:x1] = top
+    bar = y0 + round((bar - y0) * squeeze)
+
+    dx0, dx1, _, dy1 = ink_box(donor)
+    legs = donor[wide_bars(donor, 0.55)[-1][1]:dy1, dx0:dx1].copy()
+    lab, n = ndi.label(legs > 0.3)
+    for i in range(1, n + 1):                             # 딸려 온 가로획 끝자락은 버린다
+        if np.where(lab == i)[0].max() < 0.5 * legs.shape[0]:
+            legs[ndi.binary_dilation(lab == i, iterations=2)] = 0
+    lap = max(1, round(px / 100))
+    legs = stretch(legs, x1 - x0, y1 - bar + lap)
+    legs = ndi.maximum_filter(legs, size=(2 * round(px / 150) + 1, 1))   # 눌려서 가늘어진 획을 되살린다
+    part = out[bar - lap:bar - lap + legs.shape[0], x0:x1]
+    part[:] = np.maximum(part, legs)
+    return out
+
+
 @functools.lru_cache(maxsize=None)
 def glyph(kind, ch, px):
     """글자 하나를 한 변 2*px 인 알파로 그린다. 기준선 왼쪽 끝이 (px/2, 1.4*px) 에 온다.
-    글꼴에 없는 글자는 COMPOSE 나 INSET 에 적힌 대로 조합한다."""
+    글꼴에 없는 글자는 COMPOSE, INSET, GRAFT 에 적힌 대로 조합한다."""
     if ch in INSET:
         fsrc, isrc, ref, fh, iw, ih = INSET[ch]
         ys, xs = np.where(glyph(kind, ref, px) > 0.3)
@@ -440,6 +497,9 @@ def glyph(kind, ch, px):
         part = out[y0:y0 + core.shape[0], cx:cx + core.shape[1]]
         part[:] = np.maximum(part, core)
         return out
+    if ch in GRAFT:
+        bsrc, dsrc, squeeze = GRAFT[ch]
+        return graft(glyph(kind, bsrc, px), glyph(kind, dsrc, px), squeeze, px)
     if ch in COMPOSE:
         (lsrc, l0, l1), (rsrc, r0, r1), gap = COMPOSE[ch]
         left = split_glyph(glyph(kind, lsrc, px), l0, l1)[0]
