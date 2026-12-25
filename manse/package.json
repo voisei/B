@@ -1,0 +1,20 @@
+{
+  "name": "manse",
+  "version": "1.0.0",
+  "description": "만세력 · 사주팔자 + 별자리 분석 앱",
+  "scripts": {
+    "test": "node --test",
+    "build": "node build.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "astronomy-engine": "^2.1.19",
+    "esbuild": "^0.28.2",
+    "korean-lunar-calendar": "^0.4.0",
+    "lunar-javascript": "^1.7.9"
+  },
+  "type": "module",
+  "private": true
+}

@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>팔자좋냥</title>
+<meta name="claude:search" content="생년월일과 태어난 시간을 넣으면 사주팔자(만세력)와 서양 별자리 출생 차트를 계산해 고양이 말투로 풀어 주는 도구입니다. 한 줄 제목을 누르면 펼쳐지는 접이식 목록으로 사주 원국, 오행, 십성, 신살, 대운과 태양·달·상승궁, 행성 배치를 보고, 계산값이 모두 담긴 프롬프트를 복사해 ChatGPT나 Claude에 붙여 넣을 수 있습니다. 흰 바탕에 검은 선, 노란색과 분홍색 포인트, 하단 탭이 있는 모바일 화면입니다. 사주 계산기, 명식 뽑기, 네이탈 차트라고도 부릅니다.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Nanum+Gothic+Coding:wght@400;700&family=Noto+Serif+KR:wght@900&display=swap" rel="stylesheet">
+<style>/*__FONT__*/</style>
+<style>/*__CSS__*/</style>
+</head>
+<body>
+<header class="bar">
+  <div class="logo" aria-label="팔자좋냥"><span class="badge">팔자<br>좋냥</span></div>
+  <button type="button" class="who" id="who" hidden></button>
+  <button type="button" class="cell" id="save-btn" hidden aria-label="이 사람 저장하기"></button>
+  <button type="button" class="cell" id="edit-btn" hidden aria-label="생년월일 다시 넣기"></button>
+</header>
+
+<main>
+  <form id="form" novalidate>
+    <h1>생일을 알려주면<br>팔자를 봐준다냥</h1>
+    <div class="saved" id="saved" hidden></div>
+    <div class="row">
+      <div class="field" style="flex:2 1 0">
+        <label for="name">이름 (안 써도 된다냥)</label>
+        <input type="text" id="name" autocomplete="off" maxlength="20" placeholder="홍길동">
+      </div>
+      <div class="field">
+        <span class="lab">성별</span>
+        <div class="seg">
+          <label><input type="radio" name="gender" id="gender-f" value="F" checked>여</label>
+          <label><input type="radio" name="gender" id="gender-m" value="M">남</label>
+        </div>
+      </div>
+    </div>
+
+    <div class="field">
+      <span class="lab">생년월일</span>
+      <div class="row">
+        <div class="seg" style="flex:1 1 0">
+          <label><input type="radio" name="calendar" id="cal-solar" value="solar" checked>양력</label>
+          <label><input type="radio" name="calendar" id="cal-lunar" value="lunar">음력</label>
+        </div>
+        <label class="check" id="leap-wrap" hidden><input type="checkbox" id="leap">윤달</label>
+      </div>
+      <div class="row">
+        <div class="unit" style="flex:1.5 1 0"><input type="number" id="year" inputmode="numeric" min="1900" max="2100" placeholder="1995" aria-label="태어난 해"><span>년</span></div>
+        <div class="unit" style="flex:1 1 0"><input type="number" id="month" inputmode="numeric" min="1" max="12" placeholder="6" aria-label="태어난 달"><span>월</span></div>
+        <div class="unit" style="flex:1 1 0"><input type="number" id="day" inputmode="numeric" min="1" max="31" placeholder="15" aria-label="태어난 날"><span>일</span></div>
+      </div>
+    </div>
+
+    <div class="field">
+      <span class="lab">태어난 시간</span>
+      <div class="row">
+        <div class="unit" style="flex:1 1 0"><input type="number" id="hour" inputmode="numeric" min="0" max="23" placeholder="14" aria-label="시 (0~23)"><span>시</span></div>
+        <div class="unit" style="flex:1 1 0"><input type="number" id="minute" inputmode="numeric" min="0" max="59" placeholder="30" aria-label="분"><span>분</span></div>
+        <label class="check"><input type="checkbox" id="unknown">모른다냥</label>
+      </div>
+      <select id="sijin" aria-label="열두 시로 고르기">
+        <option value="">자시·축시로 고르기</option>
+      </select>
+    </div>
+
+    <div class="field">
+      <label for="place">태어난 곳</label>
+      <select id="place"></select>
+      <div class="row" id="custom-place" hidden>
+        <div class="field"><label for="lat">위도 (북위 +)</label><input type="number" id="lat" step="0.01" placeholder="37.57"></div>
+        <div class="field"><label for="lon">경도 (동경 +)</label><input type="number" id="lon" step="0.01" placeholder="126.98"></div>
+        <div class="field" style="flex:2 1 100%"><label for="tz">시간대</label><input type="text" id="tz" list="tzlist" placeholder="Asia/Seoul" autocomplete="off"><datalist id="tzlist"></datalist></div>
+      </div>
+    </div>
+
+    <details class="adv">
+      <summary>계산 기준 바꾸기</summary>
+      <div>
+        <label class="check"><input type="checkbox" id="lmt" checked>태어난 곳 경도로 시간 보정 (서울은 32분쯤 뺀다냥)</label>
+        <div class="field">
+          <label for="zi">밤 11시~자정에 태어났다면</label>
+          <select id="zi">
+            <option value="zi23">밤 11시부터 다음 날로 본다 (전통 방식)</option>
+            <option value="midnight">자정에 날짜가 바뀐다 (야자시·조자시)</option>
+          </select>
+        </div>
+      </div>
+    </details>
+
+    <p class="error" id="error" role="alert" hidden></p>
+    <button class="btn" type="submit" id="go">팔자 보러 가자냥</button>
+    <button class="btn ghost" type="button" id="demo">예시로 구경하기냥</button>
+    <button class="btn ghost" type="button" id="back" hidden>보던 결과로 돌아가기냥</button>
+    <p class="fine">절기와 행성 위치는 천문 계산으로, 음력은 한국천문연구원 기준 자료로 구한다냥. 풀이는 전통 해석을 정리한 참고용이다냥.</p>
+  </form>
+
+  <div id="result" hidden></div>
+</main>
+
+<nav class="tabs" id="tabs" hidden aria-label="보기 바꾸기"></nav>
+<script>/*__JS__*/</script>
+</body>
+</html>
