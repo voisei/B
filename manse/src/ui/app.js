@@ -1,10 +1,10 @@
 import * as G from '../core/ganji.js';
-import { computeSaju } from '../core/saju.js';
+import { computeSaju, seunOf, wolunOf, ilunOf, luckRelations } from '../core/saju.js';
 import { computeAstro, SIGNS, SIGN_SYMBOLS, W_ELEMENTS, W_MODES } from '../core/astro.js';
 import { pad2, partsAt } from '../core/time.js';
 import * as T from '../data/saju-text.js';
 import * as A from '../data/astro-text.js';
-import { buildPrompt, TOPICS, TONES } from '../prompt.js';
+import { buildPrompt, buildLuckPrompt, luckLabel, LUCK_LEVELS, LUCK_NAME, TOPICS, TONES } from '../prompt.js';
 import { PLACES } from './places.js';
 
 const $ = (id) => document.getElementById(id);
@@ -42,7 +42,8 @@ const ICON = {
   chev: svg('<path d="M5 9l7 7 7-7"/>'),
 };
 
-const EXAMPLE = { name: '예시냥', gender: 'F', calendar: 'solar', leap: false, year: 2000, month: 1, day: 1, hour: 12, minute: 0, unknown: false, place: '서울', lat: '', lon: '', tz: '', lmt: true, zi: 'zi23' };
+const AI_SITES = [['ChatGPT', 'https://chatgpt.com/'], ['Claude', 'https://claude.ai/new'], ['Gemini', 'https://gemini.google.com/app']];
+const EXAMPLE = { name: '예시냥', gender: 'F', calendar: 'solar', leap: false, year: 2000, month: 1, day: 1, hour: 12, minute: 0, unknown: false, place: '서울', lat: '', lon: '', tz: '', lmt: 'kr30', zi: 'zi23' };
 const state = {
   view: 'form',
   tab: 'saju',
@@ -52,6 +53,8 @@ const state = {
   isExample: false,
   prompt: { topics: ['total'], tone: 'cat', question: '', saju: true, astro: true },
   saved: [],
+  luck: {},      // 운세 탭에서 고른 대운·해·달·날
+  ai: 'ChatGPT', // 복사하고 바로 열 곳 ('' 이면 복사만)
 };
 
 // ── 입력 폼 ─────────────────────────────────────────
@@ -71,7 +74,7 @@ function writeForm(f) {
   for (const k of ['year', 'month', 'day', 'hour', 'minute', 'lat', 'lon', 'tz']) $(k).value = f[k] ?? '';
   $('unknown').checked = !!f.unknown;
   $('place').value = f.place || '서울';
-  $('lmt').checked = f.lmt !== false;
+  $('lmt').value = f.lmt === false ? 'none' : (f.lmt === true || !f.lmt ? 'kr30' : f.lmt); // 예전 저장값(참/거짓)도 받는다
   $('zi').value = f.zi || 'zi23';
   $('sijin').value = '';
   syncForm();
@@ -89,7 +92,7 @@ function readForm() {
     unknown: $('unknown').checked,
     place: $('place').value,
     lat: num('lat'), lon: num('lon'), tz: $('tz').value.trim(),
-    lmt: $('lmt').checked, zi: $('zi').value,
+    lmt: $('lmt').value, zi: $('zi').value,
   };
 }
 
@@ -134,12 +137,12 @@ function analyze(f, { example = false } = {}) {
   const input = {
     name: f.name, gender: f.gender, calendar: f.calendar, leap: f.leap,
     year: f.year, month: f.month, day: f.day, hour: f.hour, minute: f.minute, timeKnown: !f.unknown,
-    tz: place.tz, lat: place.lat, lon: place.lon, placeName: place.name, useLmt: f.lmt, ziRule: f.zi,
+    tz: place.tz, lat: place.lat, lon: place.lon, placeName: place.name, lmtMode: f.lmt === false ? 'none' : (f.lmt === true ? 'kr30' : f.lmt), ziRule: f.zi,
   };
   let saju;
   try { saju = computeSaju(input); } catch (e) { throw new Error(f.calendar === 'lunar' ? '그런 음력 날짜는 없다냥. 윤달 체크와 날짜를 확인해 달라냥.' : e.message); }
   const astro = computeAstro({ solar: saju.solar, hour: f.hour, minute: f.minute, timeKnown: !f.unknown, tz: place.tz, lat: place.lat, lon: place.lon });
-  Object.assign(state, { form: f, saju, astro, isExample: example, view: 'result' });
+  Object.assign(state, { form: f, saju, astro, isExample: example, view: 'result', luck: {} });
   if (!example) store.set('manse.last', f);
   render();
 }
@@ -175,7 +178,7 @@ function pillarsBody(s) {
       <div class="meta"><b>${G.STAGES[p.stage]}</b><br>${G.TWELVE_SINSAL[p.sinsalByYear]}${p.gongmang ? '<br>공망' : ''}</div>
     </div>`).join('');
   const lunar = s.lunar ? ` · 음력 ${s.lunar.leap ? '윤' : ''}${s.lunar.m}월 ${s.lunar.d}일` : '';
-  const used = s.timeKnown ? ` · 계산 시각 ${pad2(s.local.h)}:${pad2(s.local.mi)}${s.useLmt ? ' (지역시)' : ''}` : '';
+  const used = s.timeKnown ? ` · 계산 시각 ${pad2(s.local.h)}:${pad2(s.local.mi)}${s.lmtMode === 'kr30' ? ' (30분 뺌)' : s.lmtMode === 'lon' ? ' (경도 보정)' : ''}` : '';
   const warn = s.warnings.length ? `<div class="note">${s.warnings.map((w) => `<span>${WARN[w.code](s)}</span>`).join('')}</div>` : '';
   return `<p class="sub">${s.animal}띠${lunar}${used} · ${s.jeol.prev.name} 지나고 ${s.jeol.next.name} 전</p>
     <div class="pillars" style="--cols:${cols.length}">${table}</div>
@@ -262,18 +265,10 @@ function sinsalBody(s) {
     <p class="sub">공망은 ${s.gongmang.map((b) => G.BRANCHES[b]).join('·')}다냥.</p>`;
 }
 
-function luckCell(x, top) {
-  return `<div class="luck ${x.current ? 'now' : ''}"><span class="age">${top}</span>
-    <b><i class="${EL_CLASS[G.STEM_ELEMENT[x.gz % 10]]}">${G.STEMS_HANJA[x.gz % 10]}</i><i class="${EL_CLASS[G.BRANCH_ELEMENT[x.gz % 12]]}">${G.BRANCHES_HANJA[x.gz % 12]}</i></b>
-    <span class="g">${G.TEN_GODS[x.stemGod]}<br>${G.TEN_GODS[x.branchGod]}</span></div>`;
-}
-
 function sajuView(s) {
   const d = T.DAY_MASTER[s.dayStem];
   const month = s.pillars.find((p) => p.pos === '월');
   const topGroup = s.groupCount.indexOf(Math.max(...s.groupCount));
-  const cur = s.daeun.list.find((x) => x.current);
-  const year = s.seun.find((x) => x.current);
   return [
     acc('sparkle', `${T.BRANCH_SEASON[month.branch]}에 태어난 ${d.nick} 냥이`, pillarsBody(s), true),
     acc('user', d.catch, characterBody(s)),
@@ -282,14 +277,79 @@ function sajuView(s) {
     acc('brief', T.GROUP_TEXT[topGroup].catch, tenGodBody(s)),
     acc('swords', relationHeadline(s), relationBody(s)),
     acc('star', sinsalHeadline(s), sinsalBody(s)),
-    acc('trend', cur ? `지금은 ${cur.name} 대운, ${G.TEN_GODS[cur.stemGod]}의 10년이다냥` : `첫 대운은 ${s.daeun.number}세부터 시작한다냥`,
-      `<div class="scroller">${s.daeun.list.map((x) => luckCell(x, `${x.age}세`)).join('')}</div>
-       <p class="sub">10년마다 바뀌는 큰 흐름이다냥. ${s.daeun.forward ? '순행' : '역행'}, 대운수 ${s.daeun.number}.${cur ? ` 노란 칸이 지금(${cur.startYear}년~)이다냥.` : ''}</p>`),
-    acc('cal', `${year.year}년은 ${year.name}년, ${G.TEN_GODS[year.stemGod]} 기운이 들어온다냥`,
-      `<div class="scroller">${s.seun.map((x) => luckCell(x, `${x.year}`)).join('')}</div>
-       <p class="sub">${s.nowYear}년 달마다 들어오는 기운이다냥. 날짜는 그 달이 시작하는 절기 날이다냥.</p>
-       <div class="scroller">${s.wolun.map((w) => { const t = partsAt(w.start, 540); return luckCell(w, `${t.m}/${t.d}~`); }).join('')}</div>`),
   ].join('');
+}
+
+// ── 운세 (대운 → 년운 → 월운 → 일운) ───────────────
+const WD = ['일', '월', '화', '수', '목', '금', '토'];
+const dayKey = (x) => `${x.y}-${x.m}-${x.d}`;
+
+/** 고른 값이 비었거나 범위를 벗어나면 지금 시점에 맞춰 채운다 */
+function luckState(s) {
+  const L = state.luck;
+  const now = Date.now();
+  const today = partsAt(now, 540);
+  const list = s.daeun.list;
+  if (!(L.d >= 0 && L.d < list.length)) L.d = Math.max(0, list.findIndex((x) => x.current));
+  const daeun = list[L.d];
+  const years = Array.from({ length: 10 }, (_, i) => seunOf(s.dayStem, daeun.startYear + i, s.solar.y));
+  if (!years.some((y) => y.year === L.year)) L.year = years.some((y) => y.year === today.y) ? today.y : years[0].year;
+  const seun = years.find((y) => y.year === L.year);
+  const months = wolunOf(s.dayStem, L.year);
+  if (!(L.month >= 1 && L.month <= 12)) L.month = (months.find((m) => now >= m.start && now < m.end) || months[0]).month;
+  const wolun = months[L.month - 1];
+  const days = ilunOf(s.dayStem, wolun.start, wolun.end);
+  const isToday = (x) => x.y === today.y && x.m === today.m && x.d === today.d;
+  if (!days.some((x) => dayKey(x) === L.day)) L.day = dayKey(days.find(isToday) || days[0]);
+  const ilun = days.find((x) => dayKey(x) === L.day);
+  return { daeun, years, seun, months, wolun, days, ilun, today, now, isToday, chain: { daeun, seun, wolun, ilun } };
+}
+
+function luckCell(x, top, attr, sel, now) {
+  return `<button type="button" class="luck${sel ? ' sel' : ''}${now ? ' now' : ''}" ${attr} aria-pressed="${sel}"><span class="age">${top}</span>
+    <b><i class="${EL_CLASS[G.STEM_ELEMENT[x.gz % 10]]}">${G.STEMS_HANJA[x.gz % 10]}</i><i class="${EL_CLASS[G.BRANCH_ELEMENT[x.gz % 12]]}">${G.BRANCHES_HANJA[x.gz % 12]}</i></b>
+    <span class="g">${G.TEN_GODS[x.stemGod]}<br>${G.TEN_GODS[x.branchGod]}</span></button>`;
+}
+
+function luckPane(s, level, title, cells, x) {
+  const rel = luckRelations(s.pillars, x.gz).map((r) => `${r.where} ${r.text.split(' (')[0]}`);
+  const label = `AI에 묻기`;
+  const aria = `이 ${LUCK_NAME[level]} 복사${state.ai ? `하고 ${state.ai} 열기` : '하기'}`;
+  const btn = state.ai
+    ? `<a class="btn mini" href="${AI_SITES.find((x2) => x2[0] === state.ai)[1]}" target="_blank" rel="noopener" data-luck="${level}" aria-label="${aria}">${label}</a>`
+    : `<button class="btn mini" type="button" data-luck="${level}" aria-label="${aria}">${label}</button>`;
+  return `<section class="pane tight">
+      <div class="head"><h2>${title}</h2>${btn}</div>
+      <div class="scroller" data-level="${level}">${cells}</div>
+      <p class="say"><b>${luckLabel(level, x)}</b><br>${T.TEN_GOD_TEXT[x.stemGod].name} 기운: ${T.TEN_GOD_TEXT[x.stemGod].text}</p>
+      <p class="sub">${G.TEN_GODS[x.stemGod]}·${G.TEN_GODS[x.branchGod]}, 12운성 ${G.STAGES[x.stage]}${rel.length ? ` · 원국과 ${rel.join(', ')}` : ''}</p>
+      <p class="status" data-status="${level}" role="status"></p>
+    </section>`;
+}
+
+function luckView(s) {
+  const v = luckState(s);
+  const L = state.luck;
+  const nowYear = v.today.y;
+  return `<section class="pane tight">
+      <div class="field"><span class="lab">"AI에 묻기"를 누르면 복사하고 열 곳</span>
+        <div class="seg">${[...AI_SITES.map((x) => x[0]), ''].map((n) => `<label><input type="radio" name="ai" value="${n}" ${state.ai === n ? 'checked' : ''}>${n || '복사만'}</label>`).join('')}</div></div>
+      <p class="sub">칸을 누르면 아래가 그 시기로 바뀐다냥. 분홍 글자가 지금이다냥.</p>
+    </section>
+    ${luckPane(s, 'daeun', `대운 · ${s.daeun.forward ? '순행' : '역행'} ${s.daeun.number}`, s.daeun.list.map((x, i) => luckCell(x, `${x.age}세`, `data-d="${i}"`, i === L.d, x.current)).join(''), v.daeun)}
+    ${luckPane(s, 'seun', `년운 · ${v.daeun.name} 대운`, v.years.map((x) => luckCell(x, `${x.year}`, `data-y="${x.year}"`, x.year === L.year, x.year === nowYear)).join(''), v.seun)}
+    ${luckPane(s, 'wolun', `월운 · ${L.year}년`, v.months.map((x) => luckCell(x, `${x.month}월`, `data-m="${x.month}"`, x.month === L.month, v.now >= x.start && v.now < x.end)).join(''), v.wolun)}
+    ${luckPane(s, 'ilun', `일운 · ${L.year}년 ${L.month}월`, v.days.map((x) => luckCell(x, `${x.m}/${x.d} ${WD[x.weekday]}`, `data-day="${dayKey(x)}"`, dayKey(x) === L.day, v.isToday(x))).join(''), v.ilun)}`;
+}
+
+/** 다시 그린 뒤 가로 목록 위치: 누른 줄과 그 윗줄은 그대로, 새로 바뀐 아랫줄은 고른 칸이 가운데 오게 */
+function placeScrollers(kept = {}, keepUpTo = -1) {
+  document.querySelectorAll('.scroller[data-level]').forEach((sc) => {
+    const idx = LUCK_LEVELS.indexOf(sc.dataset.level);
+    const sel = sc.querySelector('.sel');
+    if (idx <= keepUpTo && kept[sc.dataset.level] !== undefined) sc.scrollLeft = kept[sc.dataset.level];
+    else if (sel) sc.scrollLeft = sel.offsetLeft - (sc.clientWidth - sel.offsetWidth) / 2;
+  });
 }
 
 // ── 별자리 ──────────────────────────────────────────
@@ -330,7 +390,6 @@ function astroView(a) {
 }
 
 // ── AI 복붙 ─────────────────────────────────────────
-const AI_SITES = [['ChatGPT', 'https://chatgpt.com/'], ['Claude', 'https://claude.ai/new'], ['Gemini', 'https://gemini.google.com/app']];
 
 function promptText() {
   const p = state.prompt;
@@ -383,7 +442,7 @@ function copyNow(text) {
 }
 
 // ── 그리기 ──────────────────────────────────────────
-const TABS = [['saju', 'cat', '사주', '타고난 여덟 글자'], ['astro', 'sparkle', '별자리', '하늘의 열 행성'], ['ai', 'copy', 'AI 복붙', 'GPT·Claude에 묻기']];
+const TABS = [['saju', 'cat', '사주', '여덟 글자'], ['luck', 'trend', '운세', '대운·년·월·일'], ['astro', 'sparkle', '별자리', '열 행성'], ['ai', 'copy', 'AI 복붙', 'GPT·Claude']];
 const sameProfile = (x, f) => ['name', 'gender', 'calendar', 'leap', 'year', 'month', 'day', 'hour', 'minute', 'unknown', 'place'].every((k) => x[k] === f[k]);
 
 function renderSaved() {
@@ -407,8 +466,9 @@ function render() {
   $('who').innerHTML = `<b>${esc(s.name || '이름 없는 냥이')}</b><span>${s.solar.y}.${s.solar.m}.${s.solar.d}${s.timeKnown ? ` ${pad2(s.wall.h)}:${pad2(s.wall.mi)}` : ''} · ${esc(s.input.placeName)} · ${s.gender === 'M' ? '남' : '여'}</span>`;
   $('save-btn').classList.toggle('on', state.saved.some((x) => sameProfile(x, f)));
   $('tabs').innerHTML = TABS.map(([k, icon, label, sub]) => `<button type="button" role="tab" aria-selected="${state.tab === k}" data-tab="${k}">${ICON[icon]}<b>${label}</b><span>${sub}</span></button>`).join('');
-  $('result').innerHTML = state.tab === 'saju' ? sajuView(s) : state.tab === 'astro' ? astroView(state.astro) : aiView();
+  $('result').innerHTML = state.tab === 'saju' ? sajuView(s) : state.tab === 'luck' ? luckView(s) : state.tab === 'astro' ? astroView(state.astro) : aiView();
   if (state.tab === 'ai') refreshPrompt();
+  if (state.tab === 'luck') placeScrollers();
 }
 
 function go(view) { state.view = view; render(); window.scrollTo(0, 0); }
@@ -438,7 +498,7 @@ function bind() {
       let korea = true;
       try { korea = resolvePlace(readForm()).tz === 'Asia/Seoul'; } catch { /* 직접 입력이 비어 있으면 한국으로 가정 */ }
       $('hour').value = (Number(e.target.value) * 2) % 24;
-      $('minute').value = korea && $('lmt').checked ? 30 : 0; // 한국은 경도 보정으로 30분쯤 늦게 시가 바뀐다
+      $('minute').value = korea && $('lmt').value !== 'none' ? 30 : 0; // 한국은 경도 보정으로 30분쯤 늦게 시가 바뀐다
     }
     syncForm();
   });
@@ -461,6 +521,30 @@ function bind() {
     state.tab = b.dataset.tab; render(); window.scrollTo(0, 0);
   });
   $('result').addEventListener('click', (e) => {
+    const cell = e.target.closest('button.luck');
+    if (cell) {
+      const L = state.luck;
+      const level = cell.closest('.scroller').dataset.level;
+      if (level === 'daeun') Object.assign(L, { d: Number(cell.dataset.d), year: null, month: null, day: null });
+      else if (level === 'seun') Object.assign(L, { year: Number(cell.dataset.y), month: null, day: null });
+      else if (level === 'wolun') Object.assign(L, { month: Number(cell.dataset.m), day: null });
+      else L.day = cell.dataset.day;
+      const kept = {};
+      document.querySelectorAll('.scroller[data-level]').forEach((sc) => { kept[sc.dataset.level] = sc.scrollLeft; });
+      const y = window.scrollY;
+      render();
+      placeScrollers(kept, LUCK_LEVELS.indexOf(level));
+      window.scrollTo(0, y);
+      return;
+    }
+    const lb = e.target.closest('[data-luck]');
+    if (lb) {
+      const level = lb.dataset.luck;
+      const ok = copyNow(buildLuckPrompt(state.saju, level, luckState(state.saju).chain, { tone: state.prompt.tone }));
+      const st = document.querySelector(`[data-status="${level}"]`);
+      st.textContent = ok ? (state.ai ? `복사했다냥! ${state.ai} 채팅창에 붙여넣기만 하라냥.` : '복사했다냥! AI 채팅창에 붙여넣으라냥.') : '복사가 막혔다냥. AI 복붙 탭에서 다시 해 보라냥.';
+      return;
+    }
     const b = e.target.closest('[data-copy]');
     if (!b) return;
     const ok = copyNow(promptText()); // 링크는 그대로 열리게 두고 복사만 먼저 끝낸다
@@ -472,6 +556,15 @@ function bind() {
   const onPromptInput = (e) => {
     const t = e.target;
     const p = state.prompt;
+    if (t.name === 'ai') {
+      state.ai = t.value;
+      store.set('manse.ai', state.ai);
+      const kept = {};
+      document.querySelectorAll('.scroller[data-level]').forEach((sc) => { kept[sc.dataset.level] = sc.scrollLeft; });
+      const y = window.scrollY;
+      render(); placeScrollers(kept, LUCK_LEVELS.length); window.scrollTo(0, y);
+      return;
+    }
     if (t.dataset.topic) p.topics = TOPICS.map((x) => x.key).filter((k) => $(`topic-${k}`)?.checked);
     else if (t.name === 'tone') p.tone = t.value;
     else if (t.id === 'inc-saju' || t.id === 'inc-astro') {
@@ -492,6 +585,8 @@ function start(hot = {}) {
   state.saved = store.get('manse.saved', []);
   Object.assign(state.prompt, store.get('manse.prompt', {}), hot.prompt || {});
   if (!TONES.some((t) => t.key === state.prompt.tone)) state.prompt.tone = 'cat';
+  const ai = store.get('manse.ai', 'ChatGPT');
+  state.ai = ai === '' || AI_SITES.some((x) => x[0] === ai) ? ai : 'ChatGPT';
   if (TABS.some((t) => t[0] === hot.tab)) state.tab = hot.tab;
   renderSaved();
   const last = hot.form || store.get('manse.last', null);

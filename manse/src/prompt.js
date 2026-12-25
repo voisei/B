@@ -2,6 +2,7 @@
 import * as G from './core/ganji.js';
 import { SIGNS, W_ELEMENTS, W_MODES } from './core/astro.js';
 import { fmtDate, fmtTime, partsAt, pad2 } from './core/time.js';
+import { luckRelations } from './core/saju.js';
 
 export const TOPICS = [
   { key: 'total', label: '종합 풀이', ask: '사주와 출생 차트를 종합한 전체 풀이 (타고난 그릇, 강점과 약점, 인생의 큰 흐름)' },
@@ -27,7 +28,7 @@ const yy = (yin) => (yin ? '음' : '양');
 const god = (i) => (i === null ? '일간(나)' : G.TEN_GODS[i]);
 const kst = (ms, off) => { const p = partsAt(ms, off); return `${fmtDate(p)} ${fmtTime(p)}`; };
 
-export function sajuLines(s) {
+export function sajuLines(s, { luck = true } = {}) {
   const L = [];
   const p = s.pillars;
   L.push('[사주 원국] (만세력 계산값 — 절기 기준)');
@@ -62,10 +63,11 @@ export function sajuLines(s) {
   if (s.sinsal.length) L.push(`- ${s.sinsal.map((x) => `${x.name}(${x.where.join('·')})`).join(', ')}`);
   else L.push('- 해당 없음');
   L.push('');
-  L.push(`[대운] ${s.daeun.forward ? '순행' : '역행'}, 대운수 ${s.daeun.number} (만 ${s.daeun.startYears.toFixed(1)}세에 첫 대운 시작)`);
+  L.push(`[대운] ${s.daeun.forward ? '순행' : '역행'}, 대운수 ${s.daeun.number} (만 ${s.daeun.startYears.toFixed(1)}세에 첫 대운 시작, 아래 나이는 세는나이)`);
   for (const d of s.daeun.list) {
-    L.push(`- ${d.age}세~ (${d.startYear}년~): ${d.name}(${d.hanja}) — ${G.TEN_GODS[d.stemGod]}/${G.TEN_GODS[d.branchGod]}, 12운성 ${G.STAGES[d.stage]}${d.current ? '  ← 현재 대운' : ''}`);
+    L.push(`- ${d.age}~${d.age + 9}세 (${d.startYear}~${d.startYear + 9}년): ${d.name}(${d.hanja}) — ${G.TEN_GODS[d.stemGod]}/${G.TEN_GODS[d.branchGod]}, 12운성 ${G.STAGES[d.stage]}${d.current ? '  ← 현재 대운' : ''}`);
   }
+  if (!luck) return L;
   L.push('');
   L.push('[세운]');
   for (const y of s.seun) L.push(`- ${y.year}년 ${y.name}(${y.hanja}) — ${G.TEN_GODS[y.stemGod]}/${G.TEN_GODS[y.branchGod]}, 12운성 ${G.STAGES[y.stage]}${y.current ? '  ← 올해' : ''}`);
@@ -73,7 +75,7 @@ export function sajuLines(s) {
   L.push(`[${s.nowYear}년 월운] (절입일 기준, 한국 시간)`);
   for (const w of s.wolun) {
     const t = partsAt(w.start, 540);
-    L.push(`- ${t.m}/${t.d} ${w.term}~: ${w.name}(${w.hanja}) — ${G.TEN_GODS[w.stemGod]}/${G.TEN_GODS[w.branchGod]}`);
+    L.push(`- ${w.month}월 (${t.m}/${t.d} ${w.term}~): ${w.name}(${w.hanja}) — ${G.TEN_GODS[w.stemGod]}/${G.TEN_GODS[w.branchGod]}, 12운성 ${G.STAGES[w.stage]}`);
   }
   return L;
 }
@@ -112,7 +114,8 @@ export function profileLines(s) {
   if (s.timeKnown) {
     const notes = [];
     if (s.dstMinutes) notes.push(`서머타임 ${s.dstMinutes}분 제외`);
-    if (s.useLmt) notes.push('출생지 경도 기준 지역시(진태양시 근사) 보정');
+    if (s.lmtMode === 'kr30') notes.push('한국 표준 자오선(동경 127.5°) 기준으로 30분 보정');
+    if (s.lmtMode === 'lon') notes.push('출생지 경도 기준 지역시 보정');
     L.push(`- 사주 계산에 쓴 시각: ${fmtDate(s.local)} ${fmtTime(s.local)}${notes.length ? ` (${notes.join(', ')})` : ' (표준시 그대로)'}`);
     L.push(`- 자시 기준: ${s.ziRule === 'zi23' ? '23시부터 다음 날 일주로 봄' : '자정에 날짜가 바뀜(야자시·조자시 구분)'}`);
   }
@@ -157,5 +160,57 @@ export function buildPrompt(s, a, opts = {}) {
   L.push('- 일간 강약과 용신은 위의 간이 계산을 참고하되, 원국 전체를 보고 네 판단을 따로 밝혀 줘.');
   L.push('- 좋은 점만 말하지 말고 조심할 점과 그에 대한 현실적인 조언도 같이 줘.');
   L.push('- 마지막에 핵심을 3~5줄로 요약해 줘.');
+  return L.join('\n');
+}
+
+// ── 고른 운(대운·세운·월운·일운)만 물어보는 프롬프트 ──
+const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
+export const LUCK_LEVELS = ['daeun', 'seun', 'wolun', 'ilun'];
+export const LUCK_NAME = { daeun: '대운', seun: '세운', wolun: '월운', ilun: '일운' };
+const LUCK_ASK = {
+  daeun: '이 대운 10년의 큰 흐름을 풀이해 줘. 원국과의 합·충으로 달라지는 점, 일·돈·관계·건강에서 오는 기회와 조심할 것, 이 시기에 해 두면 좋은 일을 알려 줘.',
+  seun: '이 해의 운세를 풀이해 줘. 대운과 세운이 원국에 함께 주는 영향, 일·돈·연애·건강별 흐름, 특히 조심할 시기와 밀어붙여도 좋은 시기를 알려 줘.',
+  wolun: '이 달의 운세를 풀이해 줘. 대운·세운·월운이 겹쳐서 원국에 주는 영향, 이번 달에 힘쓸 일과 피할 일, 주 단위로 신경 쓸 점을 알려 줘.',
+  ilun: '이 날 하루의 운세를 풀이해 줘. 그날 일진이 원국과 이루는 관계, 잘 풀리는 일과 조심할 일, 하루를 보내는 요령을 구체적으로 알려 줘.',
+};
+
+export function luckLabel(level, x) {
+  if (level === 'daeun') return `${x.age}~${x.age + 9}세 ${x.name} 대운 (${x.startYear}~${x.startYear + 9}년)`;
+  if (level === 'seun') return `${x.year}년 ${x.name}년 (${x.age}세)`;
+  if (level === 'wolun') { const t = partsAt(x.start, 540); const e = partsAt(x.end - 86400000, 540); return `${x.month}월 ${x.name}월 (${t.m}/${t.d} ${x.term} ~ ${e.m}/${e.d})`; }
+  return `${x.y}년 ${x.m}월 ${x.d}일 ${WEEKDAYS[x.weekday]}요일 ${x.name}일`;
+}
+
+/** @param chain {daeun, seun, wolun, ilun} — 고른 운들. level 까지만 쓴다 */
+export function buildLuckPrompt(s, level, chain, opts = {}) {
+  const tone = TONES.find((t) => t.key === opts.tone) || TONES[0];
+  const who = s.name ? `${s.name} 님` : '이 사람';
+  const today = partsAt(opts.nowMs ?? Date.now(), 540);
+  const L = [];
+  L.push(`너는 사주명리에 능통한 상담가야. 아래는 만세력 앱 '팔자좋냥'이 계산한 ${who}의 데이터야.`);
+  L.push('계산은 이미 끝났으니 간지를 다시 계산하지 말고, 아래 값을 그대로 근거로 삼아 풀이해 줘.');
+  L.push('');
+  L.push(...profileLines(s));
+  L.push(`- 오늘 날짜: ${today.y}년 ${today.m}월 ${today.d}일`);
+  L.push('');
+  L.push(...sajuLines(s, { luck: false }));
+  L.push('');
+  L.push(`[지금 물어보는 운] — ${LUCK_NAME[level]}`);
+  for (const lv of LUCK_LEVELS.slice(0, LUCK_LEVELS.indexOf(level) + 1)) {
+    const x = chain[lv];
+    if (!x) continue;
+    const rel = luckRelations(s.pillars, x.gz).map((r) => `${r.where}와 ${r.text}`);
+    L.push(`- ${LUCK_NAME[lv]}: ${luckLabel(lv, x)} ${x.hanja} — 천간 ${G.TEN_GODS[x.stemGod]} / 지지 ${G.TEN_GODS[x.branchGod]}, 12운성 ${G.STAGES[x.stage]}${rel.length ? ` / 원국과: ${rel.join(', ')}` : ' / 원국과 뚜렷한 합·충 없음'}`);
+  }
+  L.push('');
+  L.push('[부탁하는 것]');
+  L.push(`1. ${LUCK_ASK[level]}`);
+  if (opts.question && opts.question.trim()) L.push(`2. 추가 질문: ${opts.question.trim()}`);
+  L.push('');
+  L.push('[답변 방식]');
+  L.push(`- ${tone.ask}`);
+  L.push('- 해석마다 어떤 글자·십성·합충 때문에 그렇게 보는지 근거를 함께 적어 줘.');
+  L.push('- 좋은 점만 말하지 말고 조심할 점과 현실적인 조언도 같이 줘.');
+  L.push('- 마지막에 핵심을 3줄로 요약해 줘.');
   return L.join('\n');
 }

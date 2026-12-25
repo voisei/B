@@ -206,9 +206,54 @@ function strength(pillars) {
   return { score, label, deukryeong, deukji, notes, favor, avoid, johu };
 }
 
+const luckInfo = (dayStem, gz) => ({
+  gz, name: G.ganzhiName(gz), hanja: G.ganzhiHanja(gz),
+  stemGod: G.tenGod(dayStem, gz % 10), branchGod: G.tenGodOfBranch(dayStem, gz % 12), stage: G.stage(dayStem, gz % 12),
+});
+
+/** 세운: 그 해의 간지. age 는 세는나이(태어난 해 = 1세) */
+export function seunOf(dayStem, year, birthYear) {
+  return { year, age: year - birthYear + 1, ...luckInfo(dayStem, G.mod(year - 4, 60)) };
+}
+
+/** 월운: 양력 한 해 안에서 시작하는 열두 달 — 1월(소한, 축월) … 12월(대설, 자월). start/end 는 절입 시각(UTC ms) */
+export function wolunOf(dayStem, year) {
+  const terms = solarTermsOfYear(year);
+  const nextSohan = solarTermsOfYear(year + 1)[0].utc;
+  const out = [];
+  for (let k = 0; k < 12; k++) {
+    const term = terms[k * 2];
+    const monthIdx = k === 0 ? 11 : k - 1;                      // 인월=0 … 축월=11
+    const yStem = G.mod((k === 0 ? year - 1 : year) - 4, 60) % 10; // 소한~입춘 전은 앞 해의 축월
+    const stem = G.mod((yStem % 5) * 2 + 2 + monthIdx, 10);
+    const gz = G.ganzhiIndex(stem, G.mod(2 + monthIdx, 12));
+    out.push({ month: k + 1, term: term.name, start: term.utc, end: k < 11 ? terms[k * 2 + 2].utc : nextSohan, ...luckInfo(dayStem, gz) });
+  }
+  return out;
+}
+
+/** 일운: 절입일부터 다음 절입 전날까지, 한국 날짜 기준 하루하루의 일진 */
+export function ilunOf(dayStem, startUtc, endUtc) {
+  const a = partsAt(startUtc, 540), b = partsAt(endUtc, 540);
+  const from = jdn(a.y, a.m, a.d), to = jdn(b.y, b.m, b.d);
+  const out = [];
+  for (let n = from; n < to; n++) {
+    const t = new Date(Date.UTC(a.y, a.m - 1, a.d + (n - from)));
+    out.push({ y: t.getUTCFullYear(), m: t.getUTCMonth() + 1, d: t.getUTCDate(), weekday: t.getUTCDay(), ...luckInfo(dayStem, G.mod(n + 49, 60)) });
+  }
+  return out;
+}
+
+/** 운에서 들어온 간지가 원국 네 기둥과 이루는 합·충·형·파·해 */
+export function luckRelations(pillars, gz) {
+  const luck = { pos: '운', stem: gz % 10, branch: gz % 12 };
+  const pairTypes = ['천간합', '천간충', '육합', '충', '형', '파', '해', '원진', '반합'];
+  return pillars.flatMap((p) => relations([p, luck]).filter((r) => pairTypes.includes(r.type)).map((r) => ({ ...r, where: `${p.pos}주` })));
+}
+
 /**
  * @param input {year,month,day,hour,minute,timeKnown,calendar:'solar'|'lunar',leap,gender:'M'|'F',
- *               tz,lon,lat,useLmt,ziRule:'zi23'|'midnight',name}
+ *               tz,lon,lat,lmtMode:'kr30'|'lon'|'none',ziRule:'zi23'|'midnight',name}
  * @param nowMs 현재 시각(세운·현재 대운 표시용)
  */
 export function computeSaju(input, nowMs = Date.now()) {
@@ -230,8 +275,13 @@ export function computeSaju(input, nowMs = Date.now()) {
   const actualOffset = offsetMinutes(tz, utc);
   const stdOffset = standardOffsetMinutes(tz, utc);
   const dstMinutes = actualOffset - stdOffset;
-  const lmtOffset = (input.lon ?? 126.98) * 4;
-  const useLmt = input.useLmt !== false && timeKnown;
+  // 시간 보정 방식: 'kr30' 한국 표준 자오선(동경 127.5°) 기준으로 30분 빼기 — 대부분의 만세력 앱 방식,
+  //               'lon' 태어난 곳 경도 그대로, 'none' 표준시 그대로
+  let lmtMode = input.lmtMode || (input.useLmt === false ? 'none' : 'lon');
+  if (!timeKnown) lmtMode = 'none';
+  if (lmtMode === 'kr30' && tz !== 'Asia/Seoul') lmtMode = 'lon';
+  const lmtOffset = lmtMode === 'kr30' ? 510 : (input.lon ?? 126.98) * 4;
+  const useLmt = lmtMode !== 'none';
   const clockOffset = useLmt ? lmtOffset : stdOffset;
   const local = partsAt(utc, clockOffset);
 
@@ -296,32 +346,15 @@ export function computeSaju(input, nowMs = Date.now()) {
     daeun.push({
       gz, name: G.ganzhiName(gz), hanja: G.ganzhiHanja(gz), age, startYear: new Date(begin).getUTCFullYear(),
       stemGod: G.tenGod(dayStem, gz % 10), branchGod: G.tenGodOfBranch(dayStem, gz % 12), stage: G.stage(dayStem, gz % 12),
-      current: nowMs >= begin && nowMs < begin + 10 * 365.2425 * DAY,
+      begin, current: nowMs >= begin && nowMs < begin + 10 * 365.2425 * DAY,
     });
   }
 
-  // 세운 (현재 연도 기준 앞 2년 ~ 뒤 7년)
+  // 세운 (현재 연도 기준 앞 2년 ~ 뒤 7년) 과 올해 월운
   const nowYear = new Date(nowMs + 9 * 3600e3).getUTCFullYear();
   const seun = [];
-  for (let yy = nowYear - 2; yy <= nowYear + 7; yy++) {
-    const gz = G.mod(yy - 4, 60);
-    seun.push({
-      year: yy, gz, name: G.ganzhiName(gz), hanja: G.ganzhiHanja(gz), age: yy - y,
-      stemGod: G.tenGod(dayStem, gz % 10), branchGod: G.tenGodOfBranch(dayStem, gz % 12), stage: G.stage(dayStem, gz % 12),
-      current: yy === nowYear,
-    });
-  }
-  // 올해 월운 (인월~축월)
-  const wolun = [];
-  const yStem = G.mod(nowYear - 4, 60) % 10;
-  const termsNow = solarTermsOfYear(nowYear).concat(solarTermsOfYear(nowYear + 1));
-  for (let i = 0; i < 12; i++) {
-    const stem = G.mod((yStem % 5) * 2 + 2 + i, 10);
-    const gz = G.ganzhiIndex(stem, G.mod(2 + i, 12));
-    const term = termsNow[2 + i * 2]; // 입춘부터 절(節)만
-    wolun.push({ gz, name: G.ganzhiName(gz), hanja: G.ganzhiHanja(gz), start: term.utc, term: term.name,
-      stemGod: G.tenGod(dayStem, stem), branchGod: G.tenGodOfBranch(dayStem, gz % 12) });
-  }
+  for (let yy = nowYear - 2; yy <= nowYear + 7; yy++) seun.push({ ...seunOf(dayStem, yy, y), current: yy === nowYear });
+  const wolun = wolunOf(dayStem, nowYear);
 
   const godCount = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
   for (const p of pillars) { if (p.stemGod !== null) godCount[p.stemGod]++; godCount[p.branchGod]++; }
@@ -332,7 +365,7 @@ export function computeSaju(input, nowMs = Date.now()) {
     name: input.name || '',
     gender: male ? 'M' : 'F',
     solar: { y, m, d }, lunar, timeKnown, wall: { y, m, d, h: hh, mi },
-    tz, utc, actualOffset, stdOffset, dstMinutes, useLmt, clockOffset, local, ziRule,
+    tz, utc, actualOffset, stdOffset, dstMinutes, useLmt, lmtMode, clockOffset, local, ziRule,
     sunLon: lon, sajuYear, monthIdx,
     animal: G.ANIMALS[yearGz % 12],
     pillars, dayStem, dayGz,

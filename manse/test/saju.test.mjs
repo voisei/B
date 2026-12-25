@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import lunarJs from 'lunar-javascript';
-import { computeSaju, solarTermsOfYear, lunarToSolar, solarToLunar } from '../src/core/saju.js';
+import { computeSaju, solarTermsOfYear, lunarToSolar, solarToLunar, seunOf, wolunOf, ilunOf, luckRelations } from '../src/core/saju.js';
+import { buildPrompt, buildLuckPrompt } from '../src/prompt.js';
 import * as G from '../src/core/ganji.js';
 
 const { Solar } = lunarJs;
@@ -93,7 +94,8 @@ test('십성·12운성·대운 방향', () => {
   assert.equal(f.daeun.list[0].hanja, '丁丑');
   assert.equal(s.seun.find((x) => x.current).hanja, '丙午');
   assert.equal(s.wolun.length, 12);
-  assert.equal(s.wolun[0].hanja, '庚寅'); // 丙년 인월 = 庚寅
+  assert.equal(s.wolun[0].hanja, '己丑'); // 2026년 1월(소한~) = 乙巳년 축월
+  assert.equal(s.wolun[1].hanja, '庚寅'); // 2월(입춘~) = 丙午년 인월
 });
 
 test('시간 모름: 세 기둥만', () => {
@@ -108,4 +110,66 @@ test('표: 공망·12신살', () => {
   assert.equal(G.TWELVE_SINSAL[G.twelveSinsal(2, 3)], '년살');  // 인오술 → 묘 도화
   assert.equal(G.TWELVE_SINSAL[G.twelveSinsal(6, 8)], '역마살');
   assert.equal(G.TWELVE_SINSAL[G.twelveSinsal(10, 10)], '화개살');
+});
+
+test('다른 만세력 앱 화면과 대조: 1999-01-11 13:30 여, 서울', () => {
+  const s = computeSaju({ ...base, lmtMode: 'kr30', gender: 'F', year: 1999, month: 1, day: 11, hour: 13, minute: 30 }, Date.UTC(2026, 11, 25));
+  assert.equal(hanja(s), '戊寅 乙丑 癸亥 己未');
+  assert.equal(`${s.local.h}:${s.local.mi}`, '13:0'); // 화면의 (-30)
+  const lon = computeSaju({ ...base, lmtMode: 'lon', gender: 'F', year: 1999, month: 1, day: 11, hour: 13, minute: 30 });
+  assert.equal(lon.pillars[3].hanja, '戊午'); // 경도 그대로면 12:58 이라 오시 — 2분 차이로 갈린다
+  assert.ok(lon.warnings.some((w) => w.code === 'hour-edge'));
+  const era = computeSaju({ ...base, lmtMode: 'kr30', year: 1958, month: 3, day: 3, hour: 13, minute: 10 });
+  assert.equal(`${era.local.h}:${era.local.mi}`, '13:10'); // 표준시가 이미 127.5° 였던 시기엔 뺄 게 없다
+  assert.deepEqual(s.lunar, { y: 1998, m: 11, d: 24, leap: false });
+  assert.equal(s.daeun.forward, false);
+  assert.equal(s.daeun.number, 2);
+  assert.deepEqual(s.daeun.list.map((d) => `${d.age}${d.hanja}`).slice(2, 10), ['22壬戌', '32辛酉', '42庚申', '52己未', '62戊午', '72丁巳', '82丙辰', '92乙卯']);
+  assert.equal(s.daeun.list.find((d) => d.current).hanja, '壬戌');
+  const gods = (x) => `${G.TEN_GODS[x.stemGod]}/${G.TEN_GODS[x.branchGod]}/${G.STAGES[x.stage]}`;
+  assert.equal(gods(s.daeun.list[3]), '편인/편인/병');       // 辛酉
+  const y26 = seunOf(s.dayStem, 2026, 1999);
+  assert.equal(`${y26.hanja} ${y26.age}세 ${gods(y26)}`, '丙午 28세 정재/편재/절');
+  assert.equal(seunOf(s.dayStem, 2029, 1999).hanja, '己酉');
+  const months = wolunOf(s.dayStem, 2026);
+  assert.deepEqual(months.slice(3).map((m) => m.hanja), ['壬辰', '癸巳', '甲午', '乙未', '丙申', '丁酉', '戊戌', '己亥', '庚子']); // 4월~12월
+  assert.equal(gods(months[11]), '정인/비견/건록');           // 12월 庚子
+  assert.equal(gods(months[5]), '상관/편재/절');              // 6월 甲午
+  assert.deepEqual(s.elements.count, [2, 0, 4, 0, 2]);        // 木2 火0 土4 金0 水2
+});
+
+test('일운: 절입일부터 다음 절입 전날까지 이어지고 일진이 맞다', () => {
+  const months = wolunOf(4, 2026);
+  const days = ilunOf(4, months[11].start, months[11].end);     // 2026 대설 ~ 2027 소한 전날
+  assert.equal(`${days[0].m}/${days[0].d}`, '12/7');
+  assert.equal(`${days.at(-1).y}-${days.at(-1).m}-${days.at(-1).d}`, '2027-1-4');
+  for (let i = 1; i < days.length; i++) assert.equal(days[i].gz, (days[i - 1].gz + 1) % 60);
+  const xmas = days.find((d) => d.m === 12 && d.d === 25);
+  assert.equal(xmas.weekday, 5);                                // 2026-12-25 는 금요일
+  const noon = computeSaju({ ...base, year: 2026, month: 12, day: 25, hour: 12, minute: 0 });
+  assert.equal(xmas.hanja, noon.pillars[2].hanja);
+  // 열두 달의 날 수를 모두 합치면 한 해(소한~다음 소한)
+  const total = months.reduce((n, m) => n + ilunOf(4, m.start, m.end).length, 0);
+  assert.equal(total, 365);
+});
+
+test('운과 원국의 합충, 그리고 프롬프트', () => {
+  const s = computeSaju({ ...base, lmtMode: 'kr30', gender: 'F', year: 1999, month: 1, day: 11, hour: 13, minute: 30 }, Date.UTC(2026, 11, 25));
+  const rel = luckRelations(s.pillars, G.ganzhiIndex(2, 6)).map((r) => `${r.where} ${r.type} ${r.text}`); // 丙午
+  assert.ok(rel.includes('년주 반합 인오 반합 (화국)'), rel.join(' | '));
+  assert.ok(rel.some((r) => r.startsWith('월주 원진')), rel.join(' | '));
+  assert.ok(rel.some((r) => r.startsWith('시주 육합')), rel.join(' | '));
+  const cur = s.daeun.list.find((d) => d.current);
+  const months = wolunOf(s.dayStem, 2026);
+  const day = ilunOf(s.dayStem, months[11].start, months[11].end)[18];
+  const chain = { daeun: cur, seun: seunOf(s.dayStem, 2026, 1999), wolun: months[11], ilun: day };
+  const p = buildLuckPrompt(s, 'wolun', chain, { tone: 'cat', nowMs: Date.UTC(2026, 11, 25) });
+  assert.ok(p.includes('[지금 물어보는 운] — 월운'));
+  assert.ok(p.includes('대운: 22~31세 임술 대운 (2020~2029년) 壬戌'));
+  assert.ok(p.includes('세운: 2026년 병오년 (28세) 丙午'));
+  assert.ok(p.includes('월운: 12월 경자월 (12/7 대설 ~ 1/4) 庚子'));
+  assert.ok(!p.includes('일운:'));
+  assert.ok(!p.includes('[세운]'));
+  assert.ok(buildLuckPrompt(s, 'ilun', chain, {}).includes('일운: 2026년 12월 25일 금요일'));
+  assert.ok(buildPrompt(s, null, {}).includes('[2026년 월운]'));
 });

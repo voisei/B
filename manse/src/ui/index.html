@@ -77,7 +77,14 @@
     <details class="adv">
       <summary>계산 기준 바꾸기</summary>
       <div>
-        <label class="check"><input type="checkbox" id="lmt" checked>태어난 곳 경도로 시간 보정 (서울은 32분쯤 뺀다냥)</label>
+        <div class="field">
+          <label for="lmt">태어난 시간 보정</label>
+          <select id="lmt">
+            <option value="kr30">30분 뺀다 (보통 만세력 앱 방식)</option>
+            <option value="lon">태어난 곳 경도대로 정밀하게 (서울 32분)</option>
+            <option value="none">안 뺀다 (시계 시각 그대로)</option>
+          </select>
+        </div>
         <div class="field">
           <label for="zi">밤 11시~자정에 태어났다면</label>
           <select id="zi">
