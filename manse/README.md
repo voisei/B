@@ -17,4 +17,6 @@ TOOLS=<도구 폴더> sh android/build.sh   # android/out/paljajonyang.apk
 ```
 
 APK 빌드에 필요한 도구: apktool 2.11.1, dalvik-dx 11.0.0_r3(+libcore-dex), android 4.1.1.4 스텁 jar, uber-apk-signer 1.3.0.
-글꼴은 나눔고딕코딩(SIL OFL, `android/fonts/OFL.txt`).
+글꼴은 픽셀 글꼴 Galmuri(SIL OFL, `fonts/OFL.txt`)를 필요한 글자만 추려(`fonts/subset.py`) 페이지 안에 넣는다.
+
+그림: `art/app-icon.png` 은 런처 아이콘(`android/make_icon.py`), `art/in-app.png` 은 앱 안 로고(`art/make_logo.py` → `src/ui/logo.js`). 화면의 작은 아이콘은 `src/ui/icons.js` 에 12×12 도트로 그려 둔다.

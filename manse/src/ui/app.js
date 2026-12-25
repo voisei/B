@@ -6,6 +6,8 @@ import * as T from '../data/saju-text.js';
 import * as A from '../data/astro-text.js';
 import { buildPrompt, buildLuckPrompt, luckLabel, LUCK_LEVELS, LUCK_NAME, TOPICS, TONES } from '../prompt.js';
 import { PLACES } from './places.js';
+import { ICON } from './icons.js';
+import { LOGO } from './logo.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -15,31 +17,6 @@ const josa = (w, a, b) => w + (hasJong(w) ? a : b);
 const store = {
   get(key, fallback) { try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch { return fallback; } },
   set(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* 저장소가 없어도 동작 */ } },
-};
-
-const svg = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
-const ICON = {
-  cat: svg('<path d="M5 10V4l4 3q3-1 6 0l4-3v6q2 4-1 7.500T12 21t-6-3.500T5 10z"/><path d="M9.500 13v.5M14.500 13v.5M10.500 16.500q1.500 1.200 3 0"/>'),
-  sparkle: svg('<path d="M11 4l1.700 5.300L18 11l-5.300 1.700L11 18l-1.700-5.300L4 11l5.300-1.700z"/><path d="M19 3v4M17 5h4M19 17v3M17.500 18.500h3"/>'),
-  layers: svg('<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 12l9 5 9-5M3 16l9 5 9-5"/>'),
-  user: svg('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="10" r="3"/><path d="M6.500 18.500q5.500-5 11 0"/>'),
-  zap: svg('<path d="M13 2L4 14h7l-1 8 10-13h-7z"/>'),
-  heart: svg('<path d="M12 20C4 14 3 9 6 6.500c2.500-2 5-.500 6 1.500 1-2 3.500-3.500 6-1.500 3 2.500 2 7.500-6 13.500z"/>'),
-  brief: svg('<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a1 1 0 011-1h4a1 1 0 011 1v2M3 13h18"/>'),
-  swords: svg('<path d="M4 4l10 10M4 4v3.500M4 4h3.500M20 4L10 14M20 4v3.500M20 4h-3.500M6 15l3 3M5 19l2-2M18 15l-3 3M19 19l-2-2"/>'),
-  star: svg('<path d="M12 3l2.700 5.700 6.300.800-4.600 4.300 1.200 6.200L12 17l-5.600 3 1.200-6.200L3 9.500l6.300-.800z"/>'),
-  trend: svg('<path d="M3 17l6-6 4 4 8-9M15 6h6v6"/>'),
-  cal: svg('<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>'),
-  sun: svg('<circle cx="12" cy="12" r="4"/><path d="M12 2v2.500M12 19.500V22M2 12h2.500M19.500 12H22M5 5l1.800 1.800M17.200 17.200L19 19M5 19l1.800-1.800M17.200 6.800L19 5"/>'),
-  moon: svg('<path d="M20 14.500A8.500 8.500 0 119.500 4a7 7 0 0010.500 10.500z"/>'),
-  eye: svg('<path d="M2 12s3.500-6.500 10-6.500S22 12 22 12s-3.500 6.500-10 6.500S2 12 2 12z"/><circle cx="12" cy="12" r="2.800"/>'),
-  planet: svg('<circle cx="12" cy="12" r="5.500"/><path d="M5.500 15.500C2.500 17.800 1.800 19.500 2.800 20.300c1.700 1.400 7.200-1.300 12-5.300s7.800-8.200 6.400-9.800c-.800-1-2.600-.600-5 .600"/>'),
-  flame: svg('<path d="M12 3c1 3.500 5 5.500 5 10a5 5 0 01-10 0c0-1.800.800-3 1.800-4 .200 1.500 1 2.300 1.800 2.500C10 9 10.500 5.500 12 3z"/>'),
-  angle: svg('<path d="M4 19h16M4 19L15 5"/><path d="M10 19a7 7 0 00-1.800-4.700"/>'),
-  grid: svg('<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/>'),
-  copy: svg('<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 00-2-2H5a2 2 0 00-2 2v9a2 2 0 002 2h3"/>'),
-  edit: svg('<path d="M4 20h4L19.500 8.500a2.100 2.100 0 00-4-4L4 16z"/><path d="M13.500 6.500l4 4"/>'),
-  chev: svg('<path d="M5 9l7 7 7-7"/>'),
 };
 
 const AI_SITES = [['ChatGPT', 'https://chatgpt.com/'], ['Claude', 'https://claude.ai/new'], ['Gemini', 'https://gemini.google.com/app']];
@@ -62,7 +39,7 @@ function initForm() {
   $('place').innerHTML = PLACES.map((p) => `<option value="${p[0]}">${p[0]}</option>`).join('') + '<option value="__custom">직접 입력 (위도·경도)</option>';
   $('sijin').insertAdjacentHTML('beforeend', G.BRANCHES.map((b, i) => `<option value="${i}">${b}시 (${T.BRANCH_TIME[i]})</option>`).join(''));
   try { $('tzlist').innerHTML = Intl.supportedValuesOf('timeZone').map((z) => `<option value="${z}">`).join(''); } catch { /* 목록 없이도 직접 입력 가능 */ }
-  $('save-btn').innerHTML = ICON.heart;
+  for (const img of document.querySelectorAll('img[data-logo]')) img.src = LOGO;
   $('edit-btn').innerHTML = ICON.edit;
 }
 
@@ -308,7 +285,7 @@ function luckState(s) {
 function luckCell(x, top, attr, sel, now) {
   return `<button type="button" class="luck${sel ? ' sel' : ''}${now ? ' now' : ''}" ${attr} aria-pressed="${sel}"><span class="age">${top}</span>
     <b><i class="${EL_CLASS[G.STEM_ELEMENT[x.gz % 10]]}">${G.STEMS_HANJA[x.gz % 10]}</i><i class="${EL_CLASS[G.BRANCH_ELEMENT[x.gz % 12]]}">${G.BRANCHES_HANJA[x.gz % 12]}</i></b>
-    <span class="g">${G.TEN_GODS[x.stemGod]}<br>${G.TEN_GODS[x.branchGod]}</span></button>`;
+    <span class="g">${G.TEN_GODS[x.stemGod]}·${G.TEN_GODS[x.branchGod]}</span></button>`;
 }
 
 function luckPane(s, level, title, cells, x) {
@@ -334,7 +311,7 @@ function luckView(s) {
   return `<section class="pane tight">
       <div class="field"><span class="lab">"AI에 묻기"를 누르면 복사하고 열 곳</span>
         <div class="seg">${[...AI_SITES.map((x) => x[0]), ''].map((n) => `<label><input type="radio" name="ai" value="${n}" ${state.ai === n ? 'checked' : ''}>${n || '복사만'}</label>`).join('')}</div></div>
-      <p class="sub">칸을 누르면 아래가 그 시기로 바뀐다냥. 분홍 글자가 지금이다냥.</p>
+      <p class="sub">칸을 누르면 아래가 그 시기로 바뀐다냥. <span class="key">보라색</span>이 지금이다냥.</p>
     </section>
     ${luckPane(s, 'daeun', `대운 · ${s.daeun.forward ? '순행' : '역행'} ${s.daeun.number}`, s.daeun.list.map((x, i) => luckCell(x, `${x.age}세`, `data-d="${i}"`, i === L.d, x.current)).join(''), v.daeun)}
     ${luckPane(s, 'seun', `년운 · ${v.daeun.name} 대운`, v.years.map((x) => luckCell(x, `${x.year}`, `data-y="${x.year}"`, x.year === L.year, x.year === nowYear)).join(''), v.seun)}
@@ -464,7 +441,9 @@ function render() {
   if (!result) return;
   const f = state.form;
   $('who').innerHTML = `<b>${esc(s.name || '이름 없는 냥이')}</b><span>${s.solar.y}.${s.solar.m}.${s.solar.d}${s.timeKnown ? ` ${pad2(s.wall.h)}:${pad2(s.wall.mi)}` : ''} · ${esc(s.input.placeName)} · ${s.gender === 'M' ? '남' : '여'}</span>`;
-  $('save-btn').classList.toggle('on', state.saved.some((x) => sameProfile(x, f)));
+  const kept = state.saved.some((x) => sameProfile(x, f));
+  $('save-btn').classList.toggle('on', kept);
+  $('save-btn').innerHTML = kept ? ICON.heartFull : ICON.heart;
   $('tabs').innerHTML = TABS.map(([k, icon, label, sub]) => `<button type="button" role="tab" aria-selected="${state.tab === k}" data-tab="${k}">${ICON[icon]}<b>${label}</b><span>${sub}</span></button>`).join('');
   $('result').innerHTML = state.tab === 'saju' ? sajuView(s) : state.tab === 'luck' ? luckView(s) : state.tab === 'astro' ? astroView(state.astro) : aiView();
   if (state.tab === 'ai') refreshPrompt();

@@ -4,9 +4,8 @@
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd); ROOT=$(dirname "$HERE"); TOOLS=${TOOLS:?TOOLS 폴더를 지정하세요}; OUT=${OUT:-$HERE/out}
 rm -rf "$OUT" && mkdir -p "$OUT/classes" "$OUT/stubs" "$OUT/tree"
-FONT_CSS='@font-face{font-family:"Nanum Gothic Coding";font-weight:400;src:url("fonts/NanumGothicCoding-Regular.ttf")}@font-face{font-family:"Nanum Gothic Coding";font-weight:700;src:url("fonts/NanumGothicCoding-Bold.ttf")}'
-(cd "$ROOT" && FONT_CSS="$FONT_CSS" node build.mjs && cp dist/index.html "$OUT/index.apk.html" && node build.mjs)
-cp -r "$HERE/tree/." "$OUT/tree/" && mkdir -p "$OUT/tree/assets" && mkdir -p "$OUT/tree/assets/fonts" && cp "$HERE"/fonts/*.ttf "$HERE/fonts/OFL.txt" "$OUT/tree/assets/fonts/" && mv "$OUT/index.apk.html" "$OUT/tree/assets/index.html"
+(cd "$ROOT" && node build.mjs)
+cp -r "$HERE/tree/." "$OUT/tree/" && mkdir -p "$OUT/tree/assets" && cp "$ROOT/dist/index.html" "$OUT/tree/assets/index.html" && cp "$ROOT/fonts/OFL.txt" "$OUT/tree/assets/font-license.txt"
 javac -nowarn --release 8 -cp "$TOOLS/android-4.1.1.4.jar" -d "$OUT/stubs" $(find "$HERE/stub" -name '*.java') 2>&1 | grep -v "Picked up" || true
 javac -nowarn --release 8 -cp "$TOOLS/android-4.1.1.4.jar:$OUT/stubs" -d "$OUT/classes" $(find "$HERE/src" -name '*.java') 2>&1 | grep -v "Picked up" || true
 java -cp "$TOOLS/dalvik-dx-11.0.0_r3.jar:$TOOLS/libcore-dex-11.0.0_r3.jar" com.android.dx.command.Main --dex --min-sdk-version=26 --output="$OUT/classes.dex" "$OUT/classes" 2>&1 | grep -v "Picked up" || true

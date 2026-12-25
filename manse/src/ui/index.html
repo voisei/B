@@ -4,15 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>팔자좋냥</title>
-<meta name="claude:search" content="생년월일과 태어난 시간을 넣으면 사주팔자(만세력)와 서양 별자리 출생 차트를 계산해 고양이 말투로 풀어 주는 도구입니다. 한 줄 제목을 누르면 펼쳐지는 접이식 목록으로 사주 원국, 오행, 십성, 신살, 대운과 태양·달·상승궁, 행성 배치를 보고, 계산값이 모두 담긴 프롬프트를 복사해 ChatGPT나 Claude에 붙여 넣을 수 있습니다. 흰 바탕에 검은 선, 노란색과 분홍색 포인트, 하단 탭이 있는 모바일 화면입니다. 사주 계산기, 명식 뽑기, 네이탈 차트라고도 부릅니다.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Nanum+Gothic+Coding:wght@400;700&family=Noto+Serif+KR:wght@900&display=swap" rel="stylesheet">
+<meta name="claude:search" content="생년월일과 태어난 시간을 넣으면 사주팔자(만세력)와 서양 별자리 출생 차트를 계산해 고양이 말투로 풀어 주는 도구입니다. 한 줄 제목을 누르면 펼쳐지는 접이식 목록으로 사주 원국, 오행, 십성, 신살, 대운과 태양·달·상승궁, 행성 배치를 보고, 계산값이 모두 담긴 프롬프트를 복사해 ChatGPT나 Claude에 붙여 넣을 수 있습니다. 대운·년운·월운·일운을 칸으로 골라 볼 수 있습니다. 연분홍 바탕에 분홍 고양이와 보라색 수정구슬 로고, 계단 모양 도트 테두리와 픽셀 글꼴을 쓴 픽셀 아트풍 모바일 화면이며 하단 탭이 있습니다. 사주 계산기, 명식 뽑기, 네이탈 차트라고도 부릅니다.">
+<!-- 글꼴: Galmuri (c) 2019-2025 Lee Minseo, SIL Open Font License 1.1 — https://openfontlicense.org (필요한 글자만 추려 넣음) -->
 <style>/*__FONT__*/</style>
 <style>/*__CSS__*/</style>
 </head>
 <body>
 <header class="bar">
-  <div class="logo" aria-label="팔자좋냥"><span class="badge">팔자<br>좋냥</span></div>
+  <div class="logo" aria-label="팔자좋냥"><img data-logo alt="" width="44" height="44"><span aria-hidden="true">팔자<br>좋냥</span></div>
   <button type="button" class="who" id="who" hidden></button>
   <button type="button" class="cell" id="save-btn" hidden aria-label="이 사람 저장하기"></button>
   <button type="button" class="cell" id="edit-btn" hidden aria-label="생년월일 다시 넣기"></button>
@@ -20,7 +19,7 @@
 
 <main>
   <form id="form" novalidate>
-    <h1>생일을 알려주면<br>팔자를 봐준다냥</h1>
+    <div class="hero"><img data-logo alt="" width="96" height="96"><h1>생일을 알려주면<br>팔자를 봐준다냥</h1></div>
     <div class="saved" id="saved" hidden></div>
     <div class="row">
       <div class="field" style="flex:2 1 0">
@@ -99,7 +98,7 @@
     <button class="btn" type="submit" id="go">팔자 보러 가자냥</button>
     <button class="btn ghost" type="button" id="demo">예시로 구경하기냥</button>
     <button class="btn ghost" type="button" id="back" hidden>보던 결과로 돌아가기냥</button>
-    <p class="fine">절기와 행성 위치는 천문 계산으로, 음력은 한국천문연구원 기준 자료로 구한다냥. 풀이는 전통 해석을 정리한 참고용이다냥.</p>
+    <p class="fine">절기와 행성 위치는 천문 계산으로, 음력은 한국천문연구원 기준 자료로 구한다냥. 풀이는 전통 해석을 정리한 참고용이다냥. 글꼴은 Galmuri (SIL OFL)다냥.</p>
   </form>
 
   <div id="result" hidden></div>

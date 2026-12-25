@@ -1,37 +1,19 @@
-# 런처 아이콘: 노란 바탕에 하얀 고양이 얼굴, 분홍 반짝이 하나
-import math, sys
-from PIL import Image, ImageDraw
-out = sys.argv[1]
-K = 4
-N = 432 * K
-img = Image.new('RGBA', (N, N), (0, 0, 0, 0))
-d = ImageDraw.Draw(img)
-INK, WHITE, PINK = (17, 17, 17, 255), (255, 255, 255, 255), (230, 72, 154, 255)
-p = lambda *xy: [v * K for v in xy]
-def head(grow, fill):
-    cx, cy, rx, ry = 216, 236, 84 + grow, 70 + grow
-    d.ellipse(p(cx - rx, cy - ry, cx + rx, cy + ry), fill=fill)
-    g = grow * 1.6
-    d.polygon(p(138 - g, 212, 146 - g * .6, 132 - g, 208 + g * .4, 176 - g * .3), fill=fill)
-    d.polygon(p(294 + g, 212, 286 + g * .6, 132 - g, 224 - g * .4, 176 - g * .3), fill=fill)
-head(9, INK)
-head(0, WHITE)
-d.polygon(p(156, 190, 158, 156, 184, 176), fill=PINK)   # 귀 안쪽
-d.polygon(p(276, 190, 274, 156, 248, 176), fill=PINK)
-for x in (184, 248):                                   # 눈
-    d.ellipse(p(x - 9, 222, x + 9, 248), fill=INK)
-    d.ellipse(p(x - 1, 226, x + 5, 233), fill=WHITE)
-d.polygon(p(207, 254, 225, 254, 216, 264), fill=PINK)   # 코
-d.arc(p(200, 256, 216, 278), 20, 160, fill=INK, width=4 * K)   # 입
-d.arc(p(216, 256, 232, 278), 20, 160, fill=INK, width=4 * K)
-for sx in (-1, 1):                                     # 수염
-    for dy in (-6, 8):
-        d.line(p(216 + sx * 44, 262, 216 + sx * 78, 262 + dy), fill=INK, width=3 * K)
-cx, cy, R, r = 314, 122, 26, 7                         # 반짝이
-pts = []
-for i in range(8):
-    a = math.pi / 4 * i - math.pi / 2
-    rad = R if i % 2 == 0 else r
-    pts += [(cx + rad * math.cos(a)) * K, (cy + rad * math.sin(a)) * K]
-d.polygon(pts, fill=PINK)
-img.resize((432, 432), Image.LANCZOS).save(out)
+# 런처 아이콘: art/app-icon.png 을 적응형 아이콘 전경(432px)으로 만든다.
+# 그림을 가운데로 옮기고, 동그랗게 잘려도 고양이가 안 잘리게 줄인다. 바깥은 그림 바탕색으로 채운다.
+# 쓰는 법: python3 android/make_icon.py art/app-icon.png android/tree/res/mipmap-xxxhdpi/ic_launcher_fg.png  → 바탕색을 출력
+import sys
+from PIL import Image
+src, out = sys.argv[1:3]
+im = Image.open(src).convert('RGB')
+bg = im.getpixel((6, 6))
+dark = im.convert('L').point(lambda v: 255 if v < 90 else 0)
+l, t, r, b = dark.getbbox()
+SIZE, SAFE = 432, 264            # 432px 중 가운데 지름 264px 원은 어떤 기기에서도 보인다
+scale = (SAFE * 0.96) / max(r - l, b - t)   # 그림의 긴 쪽을 원 지름에 거의 맞춘다 (귀퉁이의 별·꼬리가 원에 닿기 직전)
+w, h = round(im.size[0] * scale), round(im.size[1] * scale)
+art = im.resize((w, h), Image.LANCZOS)
+cx, cy = (l + r) / 2 * scale, (t + b) / 2 * scale
+canvas = Image.new('RGB', (SIZE, SIZE), bg)
+canvas.paste(art, (round(SIZE / 2 - cx), round(SIZE / 2 - cy)))
+canvas.save(out)
+print('#ff%02x%02x%02x' % bg)

@@ -25,7 +25,7 @@ public class MainActivity extends Activity {
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setSupportZoom(false);
-        web.setBackgroundColor(0xFFFFFFFF);
+        web.setBackgroundColor(0xFFFFF0F6);
         web.setWebViewClient(new Links(this));
         web.addJavascriptInterface(new Bridge(this), "AndroidBridge");
         setContentView(web);
