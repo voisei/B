@@ -173,3 +173,69 @@ test('운과 원국의 합충, 그리고 프롬프트', () => {
   assert.ok(buildLuckPrompt(s, 'ilun', chain, {}).includes('일운: 2026년 12월 25일 금요일'));
   assert.ok(buildPrompt(s, null, {}).includes('[2026년 월운]'));
 });
+
+// ── 궁합 ──
+import { matchSaju, matchAstro, signRelation, gradeOf } from '../src/core/match.js';
+import { computeAstro } from '../src/core/astro.js';
+import { buildMatchPrompt } from '../src/prompt.js';
+
+/** 일주가 원하는 간지인 사람을 찾는다 (2000년 1월 1일 = 戊午일에서 날짜를 밀어서) */
+function personWithDay(stem, branch, extra = {}) {
+  for (let i = 0; i < 60; i++) {
+    const d = new Date(Date.UTC(1990, 4, 1 + i));
+    const s = computeSaju({ ...base, year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate(), hour: 12, minute: 0, ...extra });
+    if (s.pillars[2].stem === stem && s.pillars[2].branch === branch) return s;
+  }
+  throw new Error('not found');
+}
+const astroOf = (s) => computeAstro({ solar: s.solar, hour: 12, minute: 0, timeKnown: true, tz: 'Asia/Seoul', lat: 37.57, lon: 126.98 });
+
+test('궁합: 일간 합 + 일지 합은 높고, 일간 충 + 일지 충은 낮다', () => {
+  const gapja = personWithDay(0, 0), gichuk = personWithDay(5, 1);   // 甲子 ↔ 己丑: 갑기합, 자축합
+  const good = matchSaju(gapja, gichuk);
+  assert.equal(good.parts.find((p) => p.key === 'day').delta, 18);
+  assert.equal(good.parts.find((p) => p.key === 'spouse').delta, 16);
+  assert.equal(good.day.rel.type, '천간합');
+  const gyeongo = personWithDay(6, 6);                                // 甲子 ↔ 庚午: 갑경충, 자오충
+  const bad = matchSaju(gapja, gyeongo);
+  assert.equal(bad.parts.find((p) => p.key === 'day').delta, -8);
+  assert.equal(bad.parts.find((p) => p.key === 'spouse').delta, -14);
+  assert.ok(good.score > bad.score + 30, `${good.score} vs ${bad.score}`);
+  assert.equal(good.score, Math.max(8, Math.min(99, 55 + good.parts.reduce((t, p) => t + p.delta, 0))));
+});
+
+test('궁합: 누구를 먼저 놓아도 점수가 같고, 십성은 서로 뒤집힌다', () => {
+  let seed = 7;
+  const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+  for (let i = 0; i < 200; i++) {
+    const mk = () => computeSaju({ ...base, gender: rnd(2) ? 'M' : 'F', year: 1950 + rnd(70), month: 1 + rnd(12), day: 1 + rnd(28), hour: rnd(24), minute: rnd(60) });
+    const a = mk(), b = mk();
+    const ab = matchSaju(a, b), ba = matchSaju(b, a);
+    assert.equal(ab.score, ba.score);
+    assert.equal(ab.day.godAB, ba.day.godBA);
+    assert.ok(ab.score >= 8 && ab.score <= 99);
+    const xa = astroOf(a), xb = astroOf(b);
+    assert.equal(matchAstro(xa, xb).score, matchAstro(xb, xa).score);
+  }
+  assert.deepEqual([8, 39, 40, 55, 70, 85, 99].map(gradeOf), [0, 0, 1, 2, 3, 4, 4]);
+});
+
+test('궁합: 별자리 관계와 프롬프트', () => {
+  assert.equal(signRelation(0, 0), 'same');
+  assert.equal(signRelation(0, 4), 'element');   // 양자리–사자자리 (불)
+  assert.equal(signRelation(0, 10), 'friend');   // 양자리–물병자리 (불·공기)
+  assert.equal(signRelation(0, 6), 'opposite');
+  assert.equal(signRelation(9, 0), 'square');
+  assert.equal(signRelation(0, 1), 'other');
+  const a = computeSaju({ ...base, name: '혜연', lmtMode: 'kr30', gender: 'F', year: 1999, month: 1, day: 11, hour: 13, minute: 30 });
+  const b = computeSaju({ ...base, name: '민수', lmtMode: 'kr30', gender: 'M', year: 1996, month: 8, day: 20, hour: 7, minute: 10 });
+  const xa = astroOf(a), xb = astroOf(b);
+  const self = matchAstro(xa, xa);
+  assert.equal(self.sun, 'same');
+  assert.ok(self.aspects.some((x) => x.aKey === 'Sun' && x.bKey === 'Sun' && x.type === '합' && x.orb === 0));
+  const m = matchSaju(a, b), ma = matchAstro(xa, xb);
+  const text = buildMatchPrompt({ saju: a, astro: xa }, { saju: b, astro: xb }, m, ma, { tone: 'cat', nowMs: Date.UTC(2026, 11, 25) });
+  for (const need of ['혜연', '민수', '첫 번째 사람', '두 번째 사람', '일지(배우자 자리)', `사주 ${m.score}점`, `별자리 ${ma.score}점`, '태양 별자리', '냥']) assert.ok(text.includes(need), need);
+  assert.ok(!text.includes('undefined') && !text.includes('NaN'));
+  console.log(`      혜연×민수 사주 ${m.score} (${m.parts.map((p) => `${p.title} ${p.delta}`).join(', ')}) / 별자리 ${ma.score}`);
+});

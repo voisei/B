@@ -10,18 +10,25 @@ im = im.crop(im.split()[3].point(lambda v: 255 if v > 128 else 0).getbbox())
 side = max(im.size)
 sq = Image.new('RGBA', (side, side), (0, 0, 0, 0))
 sq.paste(im, ((side - im.size[0]) // 2, (side - im.size[1]) // 2))
-N, COLORS = 144, 24
-pal = sq.convert('RGB').quantize(COLORS, method=Image.FASTOCTREE, dither=Image.NONE)
-idx = np.array(pal)
-idx[np.array(sq)[:, :, 3] < 128] = COLORS  # 투명
-table = np.array(pal.getpalette()[:COLORS * 3], dtype=np.uint8).reshape(-1, 3)
+N = 144
+px = np.array(sq).astype(np.int64)
+# 비슷한 색끼리 한 통에 담는다 (채널마다 16단계). 통의 대표색은 그 통에 든 색의 평균.
+bucket = (px[:, :, 0] >> 4) << 8 | (px[:, :, 1] >> 4) << 4 | (px[:, :, 2] >> 4)
+bucket[px[:, :, 3] < 128] = 4096  # 투명
+flat = bucket.ravel()
+counts = np.bincount(flat, minlength=4097)
+table = np.zeros((4097, 3))
+for ch in range(3):
+    table[:, ch] = np.bincount(flat, weights=px[:, :, ch].ravel(), minlength=4097) / np.maximum(counts, 1)
 out = np.zeros((N, N, 4), dtype=np.uint8)
 edge = np.linspace(0, side, N + 1).round().astype(int)
 for y in range(N):
     for x in range(N):
-        c = np.bincount(idx[edge[y]:edge[y + 1], edge[x]:edge[x + 1]].ravel(), minlength=COLORS + 1).argmax()
-        if c < COLORS:
-            out[y, x] = (*table[c], 255)
+        cell = bucket[edge[y]:edge[y + 1], edge[x]:edge[x + 1]].ravel()
+        values, n = np.unique(cell, return_counts=True)
+        c = values[n.argmax()]
+        if c < 4096:
+            out[y, x] = (*table[c].round().astype(np.uint8), 255)
 small = Image.fromarray(out, 'RGBA')
 buf = io.BytesIO()
 small.save(buf, 'PNG', optimize=True)

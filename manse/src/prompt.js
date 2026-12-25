@@ -214,3 +214,65 @@ export function buildLuckPrompt(s, level, chain, opts = {}) {
   L.push('- 마지막에 핵심을 3줄로 요약해 줘.');
   return L.join('\n');
 }
+
+// ── 궁합 ──
+const GOOD_TYPES = ['천간합', '육합', '반합'];
+const SIGN_REL_NAME = { same: '같은 별자리', element: '같은 원소(삼분 관계)', friend: '잘 맞는 원소(육분 관계)', opposite: '마주 보는 별자리(충)', square: '부딪히는 별자리(사분)', other: '접점이 적은 관계' };
+
+/**
+ * @param me, other {saju, astro}  @param m matchSaju 결과  @param ma matchAstro 결과
+ */
+export function buildMatchPrompt(me, other, m, ma, opts = {}) {
+  const tone = TONES.find((t) => t.key === opts.tone) || TONES[0];
+  const a = me.saju, b = other.saju;
+  const na = a.name || '첫 번째 사람', nb = b.name || '두 번째 사람';
+  const day = (s) => s.pillars.find((p) => p.pos === '일');
+  const today = partsAt(opts.nowMs ?? Date.now(), 540);
+  const L = [];
+  L.push(`너는 사주명리와 서양 점성술에 능통한 궁합 상담가야. 아래는 만세력 앱 '팔자좋냥'이 계산한 두 사람(${na}, ${nb})의 데이터야.`);
+  L.push('계산은 이미 끝났으니 간지나 행성 위치를 다시 계산하지 말고, 아래 값을 그대로 근거로 삼아 궁합을 풀이해 줘.');
+  L.push(`오늘 날짜: ${today.y}년 ${today.m}월 ${today.d}일`);
+  for (const [label, x] of [[`첫 번째 사람 — ${na}`, me], [`두 번째 사람 — ${nb}`, other]]) {
+    L.push('', `━━━ ${label} ━━━`);
+    L.push(...profileLines(x.saju), '', ...sajuLines(x.saju, { luck: false }), '', ...astroLines(x.astro));
+  }
+  L.push('', '━━━ 앱이 미리 찾아 둔 두 사람 사이의 관계 ━━━');
+  L.push('[사주]');
+  L.push(`- 일간: ${na} ${day(a).hanja[0]}(${G.STEMS[day(a).stem]}) ↔ ${nb} ${day(b).hanja[0]}(${G.STEMS[day(b).stem]}) — ${na}에게 ${nb}는 ${G.TEN_GODS[m.day.godAB]}, ${nb}에게 ${na}는 ${G.TEN_GODS[m.day.godBA]}${m.day.rel ? ` / ${m.day.rel.text}` : ''}`);
+  L.push(`- 일지(배우자 자리): ${day(a).hanja[1]} ↔ ${day(b).hanja[1]} — ${m.spouse.rel.length ? m.spouse.rel.map((r) => r.text).join(', ') : (m.spouse.sameBranch ? '같은 글자' : '뚜렷한 합·충 없음')}`);
+  for (const key of ['year', 'month']) {
+    const part = m.parts.find((x) => x.key === key);
+    L.push(`- ${part.title}끼리: ${part.rel.length ? part.rel.map((r) => r.text).join(', ') : '뚜렷한 합·충 없음'}`);
+  }
+  const fill = [];
+  if (m.fill.toA.length) fill.push(`${na}에게 없는 ${m.fill.toA.map(el).join('·')} 기운을 ${nb}가 가짐`);
+  if (m.fill.toB.length) fill.push(`${nb}에게 없는 ${m.fill.toB.map(el).join('·')} 기운을 ${na}가 가짐`);
+  if (m.fill.favorA) fill.push(`${nb}의 일간 오행이 ${na}에게 반가운 기운(간이 용신)`);
+  if (m.fill.favorB) fill.push(`${na}의 일간 오행이 ${nb}에게 반가운 기운(간이 용신)`);
+  if (m.fill.avoidA) fill.push(`${nb}의 일간 오행이 ${na}에게 부담되는 기운`);
+  if (m.fill.avoidB) fill.push(`${na}의 일간 오행이 ${nb}에게 부담되는 기운`);
+  L.push(`- 오행 보완: ${fill.length ? fill.join(' / ') : '특별히 채워 주는 기운 없음'}`);
+  L.push(`- 기둥끼리 합·충 (${na}의 기둥 ↔ ${nb}의 기둥): ${m.cross.length ? m.cross.map((r) => `${r.a}주↔${r.b}주 ${r.text}`).join(', ') : '없음'}`);
+  L.push('[별자리]');
+  L.push(`- 태양 별자리: ${SIGNS[me.astro.sun.sign]} ↔ ${SIGNS[other.astro.sun.sign]} — ${SIGN_REL_NAME[ma.sun]}`);
+  L.push(`- 달 별자리: ${SIGNS[me.astro.moon.sign]} ↔ ${SIGNS[other.astro.moon.sign]} — ${SIGN_REL_NAME[ma.moon]}${ma.moonSure ? '' : ' (태어난 시간을 몰라 달 별자리가 하나 옆일 수 있음)'}`);
+  L.push(`- 서로의 행성 각도 (${na}의 행성 ↔ ${nb}의 행성): ${ma.aspects.length ? ma.aspects.slice(0, 12).map((x) => `${x.a} ${x.type}(${x.symbol}) ${x.b} 오차 ${x.orb}°`).join(', ') : '뚜렷한 각도 없음'}`);
+  L.push(`- 앱의 간이 점수: 사주 ${m.score}점, 별자리 ${ma.score}점 (전통 기준을 단순히 더한 참고값이니 그대로 믿지 말고 네 판단으로 다시 봐 줘)`);
+  L.push('', '[부탁하는 것]');
+  const asks = [
+    '두 사람의 전체 궁합을 한눈에 정리해 줘 (잘 맞는 점, 부딪히는 점).',
+    '서로에게 어떤 존재인지 — 일간의 십성 관계와 배우자 자리를 근거로.',
+    '연애할 때, 결혼해서 같이 살 때, 돈 문제에서 각각 어떨지.',
+    '싸웠을 때 서로 어떻게 풀어야 하는지 구체적인 방법.',
+    '두 사람의 대운 흐름을 겹쳐 보고 앞으로 몇 년 중 좋은 시기와 조심할 시기.',
+  ];
+  asks.forEach((t, i) => L.push(`${i + 1}. ${t}`));
+  if (opts.question && opts.question.trim()) L.push(`${asks.length + 1}. 추가 질문: ${opts.question.trim()}`);
+  L.push('', '[답변 방식]');
+  L.push(`- ${tone.ask}`);
+  L.push('- 해석마다 어떤 글자·십성·합충·행성 각도 때문에 그렇게 보는지 근거를 함께 적어 줘.');
+  L.push('- 좋은 말만 하지 말고 조심할 점과 현실적인 조언도 같이 줘. 궁합이 나쁘다고 단정하지 말고 맞춰 가는 방법을 알려 줘.');
+  L.push('- 마지막에 핵심을 3줄로 요약해 줘.');
+  return L.join('\n');
+}
+
