@@ -6,7 +6,7 @@ from PIL import Image
 src, out = sys.argv[1:3]
 im = Image.open(src).convert('RGB')
 bg = im.getpixel((6, 6))
-dark = im.convert('L').point(lambda v: 255 if v < 90 else 0)
+dark = im.convert('L').point(lambda v: 255 if v < 40 else 0)  # 검은 외곽선만 (어두운 바탕색은 빼고) 잡아 고양이 크기를 잰다
 l, t, r, b = dark.getbbox()
 SIZE, SAFE = 432, 264            # 432px 중 가운데 지름 264px 원은 어떤 기기에서도 보인다
 scale = (SAFE * 0.96) / max(r - l, b - t)   # 그림의 긴 쪽을 원 지름에 거의 맞춘다 (귀퉁이의 별·꼬리가 원에 닿기 직전)
