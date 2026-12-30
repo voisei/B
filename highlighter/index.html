@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;600;700&display=swap">
 <style>
 :root{color-scheme:light dark;--stage:light-dark(#f5bccb,#3a2630);--tray:light-dark(#fff,#1d1419);--ink:light-dark(#25181e,#fbeef2);--soft:light-dark(#6d5660,#c9b1ba);--line:light-dark(#ecdbe1,#43303a);--on:light-dark(#fff,#25181e)}
+@supports not (color:light-dark(#fff,#000)){:root{--stage:#f5bccb;--tray:#fff;--ink:#25181e;--soft:#6d5660;--line:#ecdbe1;--on:#fff;color-scheme:light}}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
@@ -567,6 +568,31 @@ addEventListener('dragleave', e => { if (!e.relatedTarget) stage.classList.remov
 addEventListener('drop', e => { e.preventDefault(); stage.classList.remove('drop'); userOpen([...e.dataTransfer.files].find(f => f.type.startsWith('image/'))); });
 
 /* ---------- 저장 ---------- */
+// 안드로이드 앱 안에서는 BandeutApp 다리로 갤러리에 저장하고, 공유받은 이미지를 연다.
+const app = window.BandeutApp;
+async function saveInApp(blob, filename) {
+  const bytes = new Uint8Array(await blob.arrayBuffer()), size = 3 * 65536;
+  app.saveStart(filename);
+  for (let i = 0; i < bytes.length; i += size) {
+    let part = '';
+    for (let j = i; j < Math.min(bytes.length, i + size); j += 8192) part += String.fromCharCode(...bytes.subarray(j, Math.min(bytes.length, i + size, j + 8192)));
+    app.saveChunk(btoa(part));
+  }
+  return app.saveEnd();
+}
+async function openShared() {
+  const url = app?.takeShared();
+  if (!url) return false;
+  const res = await fetch(url).catch(() => null);
+  if (!res?.ok) { toast('공유받은 이미지를 열지 못했어요.'); return false; }
+  await userOpen(new File([await res.blob()], '이미지'));
+  return true;
+}
+window.bandeutShared = openShared;
+window.bandeutBack = () => { // 뒤로 가기: 열려 있는 것부터 닫는다
+  if ($('result').open) $('result').close(); else if (!$('panel').hidden) closePanel(); else if (picked) { picked = null; sync(); } else return false;
+  return true;
+};
 const downloads = window.claude?.use ? Promise.resolve(claude.use('downloads')).catch(() => null) : null;
 async function save() {
   if (!src || $('save').disabled) return;
@@ -576,6 +602,7 @@ async function save() {
     drawPage(c.getContext('2d'), marks);
     const blob = await new Promise(r => c.toBlob(r, 'image/png')), filename = `${fileName}-형광펜.png`;
     const show = () => { URL.revokeObjectURL($('out').src); $('out').src = URL.createObjectURL(blob); $('result').showModal(); };
+    if (app) return toast(await saveInApp(blob, filename) ? '갤러리의 반듯 형광펜 앨범에 저장했어요.' : '저장하지 못했어요. 저장 공간을 확인해 주세요.');
     if (!downloads) {
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = filename; a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 60000);
@@ -655,6 +682,7 @@ async function sample() {
 }
 async function start() {
   sync();
+  if (await openShared()) return;
   const kept = await get('image'), list = await get('marks');
   if (kept?.blob && await openBlob(kept.blob, kept.name)) { marks = revive(list || []); return sync(); }
   if (!turn) sample();
